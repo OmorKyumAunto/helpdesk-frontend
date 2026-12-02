@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Tooltip, message as toast } from "antd";
-import { Archive, ArrowLeft, MessageCirclePlus, MessagesSquare, Search, Users, WifiOff } from "lucide-react";
+import { Archive, ArrowLeft, MessageCirclePlus, MessagesSquare, Search, Users, WifiOff, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
 import {
@@ -18,11 +18,21 @@ import NewChatModal from "../components/NewChatModal";
 import ChatInfoDrawer from "../components/ChatInfoDrawer";
 import "../chat.css";
 
-/* The messenger: chats on the left, the open chat on the right (one at a time on small screens).
-   Opened in its own tab from the header (/chat-standalone); ?c=<id> opens a chat directly. */
-export default function ChatPage() {
+type Props = {
+  /** inside the floating window (ChatPanel): the open chat is kept here, not in the page URL */
+  embedded?: boolean;
+  /** asks the window to open a chat (`at` makes the same chat openable again) */
+  openConversation?: { id: number; at: number } | null;
+  onClose?: () => void;
+};
+
+/* The messenger: chats on the left, the open chat on the right (one at a time when narrow).
+   Lives in the floating window beside the AI Assistant (ChatPanel); /chat-standalone?c=<id>
+   still opens it full screen. */
+export default function ChatPage({ embedded = false, openConversation = null, onClose }: Props) {
   const dispatch = useAppDispatch();
   const [params, setParams] = useSearchParams();
+  const [localActive, setLocalActive] = useState<number | null>(null);
   const { data: meRes } = useGetChatMeQuery();
   const myId = meRes?.data?.id ?? null;
   const connected = useAppSelector((s) => s.chat.connected);
@@ -35,7 +45,11 @@ export default function ChatPage() {
   const call = useCall();
   const groupCall = useGroupCall();
 
-  const activeId = Number(params.get("c")) || null;
+  const activeId = embedded ? localActive : Number(params.get("c")) || null;
+
+  useEffect(() => {
+    if (embedded && openConversation) setLocalActive(openConversation.id);
+  }, [embedded, openConversation]);
   const { data: activeRes } = useGetChatConversationQuery(activeId as number, { skip: !activeId });
 
   useEffect(() => {
@@ -47,6 +61,10 @@ export default function ChatPage() {
 
   const open = (id: number | null) => {
     setInfoOpen(false);
+    if (embedded) {
+      setLocalActive(id);
+      return;
+    }
     const next = new URLSearchParams(params);
     if (id) next.set("c", String(id));
     else next.delete("c");
@@ -78,7 +96,8 @@ export default function ChatPage() {
   };
 
   return (
-    <div className={`hdchat${activeId ? " has-active" : ""}`}>
+    <div className="hdchat-host">
+    <div className={`hdchat${activeId ? " has-active" : ""}${embedded ? " is-embedded" : ""}`}>
       <aside className="hdchat-side" aria-label="Chats">
         <div className="hdchat-side-head">
           <div className="hdchat-side-title">
@@ -107,6 +126,13 @@ export default function ChatPage() {
                 <Tooltip title="Archived chats">
                   <button type="button" className="hdchat-icon-btn" onClick={() => setArchived(true)} aria-label="Archived chats">
                     <Archive size={18} />
+                  </button>
+                </Tooltip>
+              )}
+              {onClose && (
+                <Tooltip title="Close">
+                  <button type="button" className="hdchat-icon-btn" onClick={onClose} aria-label="Close messages">
+                    <X size={19} />
                   </button>
                 </Tooltip>
               )}
@@ -179,6 +205,7 @@ export default function ChatPage() {
         }}
         onMessagePerson={messagePerson}
       />
+    </div>
     </div>
   );
 }

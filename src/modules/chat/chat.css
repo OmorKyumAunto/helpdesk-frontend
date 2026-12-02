@@ -19,6 +19,12 @@
   --hd-radius: 16px;
 }
 
+.hdchat-host {
+  container-type: inline-size;
+  height: 100%;
+  min-height: 0;
+}
+
 .hdchat {
   display: flex;
   height: 100%;
@@ -98,6 +104,7 @@
 }
 .hdchat-side-head { padding: 16px 14px 10px; border-bottom: 1px solid var(--hd-line-soft); }
 .hdchat-side-title { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.hdchat.is-embedded .hdchat-side-title h1 { font-size: 18px; }
 .hdchat-side-title h1 { font-size: 20px; font-weight: 750; letter-spacing: -0.02em; flex: 1; }
 .hdchat-logo {
   width: 34px; height: 34px; border-radius: 11px;
@@ -376,8 +383,12 @@
 .hdchat-info-title { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; font-weight: 700; font-size: 13px; color: #535b6b; }
 .hdchat-leave { border-radius: 12px; height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 
-/* ── small screens: list or chat, not both ── */
-@media (max-width: 820px) {
+/* ── narrow (a small window or a phone): list or chat, not both ── */
+@container (max-width: 1000px) {
+  .hdchat-side { width: 300px; min-width: 260px; }
+  .hdchat-messages { padding-left: 16px; padding-right: 16px; }
+}
+@container (max-width: 760px) {
   .hdchat-side { width: 100%; min-width: 0; border-right: 0; }
   .hdchat.has-active .hdchat-side { display: none; }
   .hdchat:not(.has-active) .hdchat-main { display: none; }

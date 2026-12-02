@@ -43,6 +43,7 @@ import AIAssistantDock from "../../modules/aiassistant/AIAssistantDock";
 // ── CHANGE 1: import chat inbox hook ──────────────────────────────────────────
 import { useGetChatUnreadQuery } from "../../modules/chat/api/chatEndPoints";
 import ChatProviders from "../../modules/chat/ChatProviders";
+import { openChatPanel } from "../../modules/chat/ChatPanel";
 
 const { useBreakpoint } = Grid;
 const { Header, Sider, Content } = Layout;
@@ -357,9 +358,8 @@ export const AppLayout = () => {
     }
   }, [gridBreak.xs]);
 
-  const openMessenger = () => {
-    window.open("/chat-standalone", "_blank", "noopener,noreferrer");
-  };
+  // opens the messenger window beside the AI Assistant (no new tab)
+  const openMessenger = () => openChatPanel();
 
   const userMenuContent = (
     <div style={{ minWidth: "180px" }}>
@@ -423,7 +423,7 @@ export const AppLayout = () => {
   }
 
   return (
-    <ChatProviders>
+    <ChatProviders launcher>
     <Layout style={{ minHeight: "var(--app-vh, 100vh)", background: "#f8fafc" }}>
       {/* Sidebar for Desktop */}
       {!gridBreak.xs && (

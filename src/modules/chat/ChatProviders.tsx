@@ -5,10 +5,11 @@ import { CallProvider } from "../calls/CallProvider";
 import { useGetChatMeQuery } from "./api/chatEndPoints";
 import { useChatRealtime } from "./hooks/useChatRealtime";
 import { resetChat } from "./store/chatSlice";
+import ChatPanel from "./ChatPanel";
 
 /* Opens the live connection while someone is signed in, keeps chat state in sync and mounts the
    call cards, so messages and incoming calls reach every page of the app (and the chat tab). */
-const ChatProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const ChatProviders: React.FC<{ children: React.ReactNode; launcher?: boolean }> = ({ children, launcher = false }) => {
   const dispatch = useAppDispatch();
   const token = useAppSelector((s) => s.userSlice.token);
   const { data: meRes } = useGetChatMeQuery(undefined, { skip: !token });
@@ -41,7 +42,12 @@ const ChatProviders: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     };
   }, [token, dispatch]);
 
-  return <CallProvider>{children}</CallProvider>;
+  return (
+    <CallProvider>
+      {children}
+      {launcher && token && <ChatPanel />}
+    </CallProvider>
+  );
 };
 
 export default ChatProviders;
