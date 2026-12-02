@@ -1,107 +1,145 @@
 import { api } from "../../../app/api/api";
 import { HTTPResponse } from "../../../app/types/commonTypes";
-import { CreateDmRequest, IConversation, IMessage } from "../types/chatTypes";
+import {
+  IChatMessage,
+  IChatPerson,
+  IConversation,
+  IConversationDetails,
+  IMessagesPage,
+  IReceipt,
+  IUnreadCount,
+} from "../types/chatTypes";
+
+/* /api/v1/chat/* — live updates arrive over the socket (see hooks/useChatRealtime.ts),
+   which invalidates these tags. */
+const convTag = (id: number) => [{ type: "chat_conversation" as const, id }];
+const inboxTags = ["chat_inbox" as const, "chat_unread" as const];
 
 export const chatEndPoint = api.injectEndpoints({
   endpoints: (build) => ({
-   
-    // ✅ GET /api/v1/chat/conversations (support includeArchived)
-getChatInbox: build.query<HTTPResponse<IConversation[]>, { archived?: boolean } | void>({
-  query: (arg) => ({
-    url: "/chat/conversations",
-    method: "GET",
-    params: arg?.archived ? { archived: 1 } : undefined,
-  }),
-  providesTags: ["chat_inbox"],
-}),
-
-    // ✅ POST /api/v1/chat/dm
-    createOrGetDm: build.mutation<HTTPResponse<{ conversationId: number }>, CreateDmRequest>({
-      query: (body) => ({
-        url: "/chat/dm",
-        method: "POST",
-        body,
-      }),
-      invalidatesTags: ["chat_inbox"],
+    getChatMe: build.query<HTTPResponse<IChatPerson>, void>({
+      query: () => ({ url: "/chat/me" }),
     }),
 
-    // ✅ GET /api/v1/chat/messages/:conversationId (pagination page)
-    // Used for: refresh on click + infinite scroll
-    getChatMessagesPage: build.query<
-      HTTPResponse<IMessage[]>,
-      { conversationId: number; limit?: number; beforeId?: number }
-    >({
-      query: ({ conversationId, limit = 30, beforeId }) => ({
-        url: `/chat/messages/${conversationId}`,
-        method: "GET",
-        params: { limit, ...(beforeId ? { beforeId } : {}) },
-      }),
-      providesTags: (_res, _err, arg) => [{ type: "chat_messages", id: arg.conversationId }],
+    getChatInbox: build.query<HTTPResponse<IConversation[]>, { archived?: boolean } | void>({
+      query: (arg) => ({ url: "/chat/conversations", params: arg?.archived ? { archived: 1 } : undefined }),
+      providesTags: ["chat_inbox"],
     }),
 
-    // ✅ GET /api/v1/chat/messages/:conversationId (latest)
+    getChatUnread: build.query<HTTPResponse<IUnreadCount>, void>({
+      query: () => ({ url: "/chat/unread-count" }),
+      providesTags: ["chat_unread"],
+    }),
+
+    getChatConversation: build.query<HTTPResponse<IConversationDetails>, number>({
+      query: (id) => ({ url: `/chat/conversations/${id}` }),
+      providesTags: (_r, _e, id) => convTag(id),
+    }),
+
+    getChatContacts: build.query<HTTPResponse<IChatPerson[]>, { search?: string; limit?: number }>({
+      query: ({ search = "", limit = 30 }) => ({ url: "/chat/contacts", params: { search, limit } }),
+      keepUnusedDataFor: 30,
+    }),
+
     getChatMessages: build.query<
-      HTTPResponse<IMessage[]>,
-      { conversationId: number; limit?: number; beforeId?: number }
+      HTTPResponse<IMessagesPage>,
+      { conversationId: number; beforeId?: number; afterId?: number; limit?: number }
     >({
-      query: ({ conversationId, limit = 50, beforeId }) => ({
-        url: `/chat/messages/${conversationId}`,
-        method: "GET",
-        params: { limit, ...(beforeId ? { beforeId } : {}) },
+      query: ({ conversationId, beforeId, afterId, limit = 30 }) => ({
+        url: `/chat/conversations/${conversationId}/messages`,
+        params: { limit, ...(beforeId ? { before_id: beforeId } : {}), ...(afterId ? { after_id: afterId } : {}) },
       }),
-      providesTags: (_res, _err, arg) => [{ type: "chat_messages", id: arg.conversationId }],
+      keepUnusedDataFor: 0,
     }),
-    markConversationUnread: build.mutation<any, number>({
-  query: (conversationId) => ({
-    url: `/chat/conversations/${conversationId}/mark-unread`,
-    method: "POST",
-  }),
-  invalidatesTags: ["chat_inbox"],
-}),
 
-markConversationRead: build.mutation<any, { conversationId: number; lastReadMessageId?: number }>({
-  query: ({ conversationId, lastReadMessageId }) => ({
-    url: `/chat/conversations/${conversationId}/mark-read`,
-    method: "POST",
-    body: lastReadMessageId ? { lastReadMessageId } : {},
-  }),
-  invalidatesTags: ["chat_inbox"],
-}),
+    sendChatMessage: build.mutation<HTTPResponse<IChatMessage>, { conversationId: number; body: string; client_id?: string }>({
+      query: ({ conversationId, ...body }) => ({ url: `/chat/conversations/${conversationId}/messages`, method: "POST", body }),
+      invalidatesTags: inboxTags,
+    }),
 
-archiveConversationForMe: build.mutation<any, number>({
-  query: (conversationId) => ({
-    url: `/chat/conversations/${conversationId}/archive`,
-    method: "POST",
-  }),
-  invalidatesTags: ["chat_inbox"],
-}),
+    openDirectChat: build.mutation<HTTPResponse<IConversationDetails>, number>({
+      query: (userId) => ({ url: "/chat/direct", method: "POST", body: { user_id: userId } }),
+    }),
 
-unarchiveConversationForMe: build.mutation<any, number>({
-  query: (conversationId) => ({
-    url: `/chat/conversations/${conversationId}/unarchive`,
-    method: "POST",
-  }),
-  invalidatesTags: ["chat_inbox"],
-}),
-    // ✅ DELETE /api/v1/chat/conversations/:conversationId
-    deleteConversationForMe: build.mutation<HTTPResponse<any>, { conversationId: number }>({
-      query: ({ conversationId }) => ({
-        url: `/chat/conversations/${conversationId}`,
-        method: "DELETE",
+    createChatGroup: build.mutation<HTTPResponse<IConversationDetails>, { title: string; member_ids: number[] }>({
+      query: (body) => ({ url: "/chat/groups", method: "POST", body }),
+      invalidatesTags: inboxTags,
+    }),
+
+    renameChatGroup: build.mutation<HTTPResponse<IConversationDetails>, { id: number; title: string }>({
+      query: ({ id, title }) => ({ url: `/chat/groups/${id}`, method: "PUT", body: { title } }),
+      invalidatesTags: (_r, _e, a) => [...inboxTags, ...convTag(a.id)],
+    }),
+
+    addChatGroupMembers: build.mutation<HTTPResponse<IConversationDetails>, { id: number; user_ids: number[] }>({
+      query: ({ id, user_ids }) => ({ url: `/chat/groups/${id}/members`, method: "POST", body: { user_ids } }),
+      invalidatesTags: (_r, _e, a) => [...inboxTags, ...convTag(a.id)],
+    }),
+
+    removeChatGroupMember: build.mutation<HTTPResponse<IConversationDetails>, { id: number; userId: number }>({
+      query: ({ id, userId }) => ({ url: `/chat/groups/${id}/members/${userId}`, method: "DELETE" }),
+      invalidatesTags: (_r, _e, a) => [...inboxTags, ...convTag(a.id)],
+    }),
+
+    setChatGroupAdmin: build.mutation<HTTPResponse<IConversationDetails>, { id: number; userId: number; is_admin: boolean }>({
+      query: ({ id, userId, is_admin }) => ({ url: `/chat/groups/${id}/members/${userId}`, method: "PUT", body: { is_admin } }),
+      invalidatesTags: (_r, _e, a) => convTag(a.id),
+    }),
+
+    leaveChatGroup: build.mutation<HTTPResponse<{ conversation_id: number }>, number>({
+      query: (id) => ({ url: `/chat/groups/${id}/leave`, method: "POST" }),
+      invalidatesTags: (_r, _e, id) => [...inboxTags, ...convTag(id)],
+    }),
+
+    markChatRead: build.mutation<HTTPResponse<IReceipt>, { id: number; lastReadMessageId?: number }>({
+      query: ({ id, lastReadMessageId }) => ({
+        url: `/chat/conversations/${id}/read`,
+        method: "POST",
+        body: lastReadMessageId ? { last_read_message_id: lastReadMessageId } : {},
       }),
-      invalidatesTags: ["chat_inbox"],
+      invalidatesTags: inboxTags,
+    }),
+
+    markChatUnread: build.mutation<HTTPResponse<unknown>, number>({
+      query: (id) => ({ url: `/chat/conversations/${id}/unread`, method: "POST" }),
+      invalidatesTags: inboxTags,
+    }),
+
+    archiveChat: build.mutation<HTTPResponse<unknown>, { id: number; archived: boolean }>({
+      query: ({ id, archived }) => ({ url: `/chat/conversations/${id}/${archived ? "archive" : "unarchive"}`, method: "POST" }),
+      invalidatesTags: inboxTags,
+    }),
+
+    deleteChatForMe: build.mutation<HTTPResponse<unknown>, number>({
+      query: (id) => ({ url: `/chat/conversations/${id}`, method: "DELETE" }),
+      invalidatesTags: inboxTags,
+    }),
+
+    deleteChatMessage: build.mutation<HTTPResponse<unknown>, number>({
+      query: (id) => ({ url: `/chat/messages/${id}`, method: "DELETE" }),
+      invalidatesTags: inboxTags,
     }),
   }),
 });
 
 export const {
+  useGetChatMeQuery,
   useGetChatInboxQuery,
-  useCreateOrGetDmMutation,
-  useGetChatMessagesQuery,
-  useLazyGetChatMessagesPageQuery,
-  useDeleteConversationForMeMutation,
-  useMarkConversationUnreadMutation,
-  useMarkConversationReadMutation,
-  useArchiveConversationForMeMutation,
-  useUnarchiveConversationForMeMutation,
+  useGetChatUnreadQuery,
+  useGetChatConversationQuery,
+  useLazyGetChatContactsQuery,
+  useLazyGetChatMessagesQuery,
+  useSendChatMessageMutation,
+  useOpenDirectChatMutation,
+  useCreateChatGroupMutation,
+  useRenameChatGroupMutation,
+  useAddChatGroupMembersMutation,
+  useRemoveChatGroupMemberMutation,
+  useSetChatGroupAdminMutation,
+  useLeaveChatGroupMutation,
+  useMarkChatReadMutation,
+  useMarkChatUnreadMutation,
+  useArchiveChatMutation,
+  useDeleteChatForMeMutation,
+  useDeleteChatMessageMutation,
 } = chatEndPoint;

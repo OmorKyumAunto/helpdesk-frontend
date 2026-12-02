@@ -1,0 +1,260 @@
+import { RnnoiseWorkletNode, loadRnnoise } from "@sapphi-red/web-noise-suppressor";
+import rnnoiseWorkletUrl from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
+import rnnoiseWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
+import rnnoiseSimdWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url";
+import { socket } from "../../hooks/socket";
+
+/* Shared by one-to-one and group calls: network helpers, the microphone, and voice-quality tuning. */
+
+export const FALLBACK_ICE: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
+
+/* Voice quality. The browser cleans up the microphone (echo, background noise, level); speech goes
+   out as Opus with full-band sound and no silence gaps; and where both browsers support it, each
+   packet also carries a copy of the previous one (RED), so a lost packet on Wi-Fi or mobile data
+   doesn't turn into a gap or a robotic sound. One-to-one calls send 48 kbps (the browser default is
+   32). Group calls send 32 kbps to each person, since everyone sends to everyone. */
+export const VOICE_KBPS = 48;
+export const GROUP_VOICE_KBPS = 32;
+
+export const fmtClock = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+
+export const getIceServers = () =>
+  new Promise<RTCIceServer[]>((resolve) => {
+    socket.timeout(4000).emit("call:ice", null, (err: unknown, res?: { ok: boolean; iceServers?: RTCIceServer[] }) => {
+      resolve(!err && res?.ok && res.iceServers?.length ? res.iceServers : FALLBACK_ICE);
+    });
+  });
+
+/* ── The microphone, cleaned up for speech ──
+   raw mic (browser echo cancelling + level) → RNNoise (removes fan, AC, keyboard, background
+   chatter) → low cut (rumble, desk knocks) → a small presence and air lift (crisper words) →
+   leveller with make-up gain (quiet voices come up, loud ones don't blast) → limiter → the call.
+   When RNNoise runs, the browser's own noise filter is switched off, so the voice isn't filtered twice
+   (that is what makes calls sound muffled). If anything here isn't supported, the plain microphone
+   with the browser's filter is used instead. */
+
+let noiseModel: Promise<ArrayBuffer | null> | null = null;
+
+/** RNNoise's model, fetched once on the first call (about 150 KB). */
+const loadNoiseModel = () => {
+  if (!noiseModel) {
+    noiseModel =
+      typeof AudioWorkletNode === "undefined"
+        ? Promise.resolve(null)
+        : loadRnnoise({ url: rnnoiseWasmUrl, simdUrl: rnnoiseSimdWasmUrl }).catch(() => null);
+    noiseModel.then((model) => {
+      if (!model) noiseModel = null; // try again on the next call
+    });
+  }
+  return noiseModel;
+};
+
+const releases = new WeakMap<MediaStream, () => void>();
+
+/** Stops a microphone from getMicrophone, including its clean-up chain. */
+export const releaseMicrophone = (stream: MediaStream | null | undefined) => {
+  if (!stream) return;
+  stream.getTracks().forEach((t) => t.stop());
+  releases.get(stream)?.();
+  releases.delete(stream);
+};
+
+const enhanceVoice = async (raw: MediaStream, model: ArrayBuffer | null): Promise<MediaStream> => {
+  const AC = window.AudioContext;
+  if (!AC) return raw;
+  const ac = new AC({ sampleRate: 48000, latencyHint: "interactive" });
+  let rnnoise: RnnoiseWorkletNode | null = null;
+  try {
+    await Promise.race([ac.resume(), new Promise((r) => setTimeout(r, 1000))]);
+    if (ac.state !== "running") throw new Error("audio is not allowed yet"); // would send silence
+    const source = ac.createMediaStreamSource(raw);
+    if (model) {
+      await ac.audioWorklet.addModule(rnnoiseWorkletUrl);
+      rnnoise = new RnnoiseWorkletNode(ac, { maxChannels: 1, wasmBinary: model });
+    }
+    const lowCut = new BiquadFilterNode(ac, { type: "highpass", frequency: 90, Q: 0.7 });
+    const presence = new BiquadFilterNode(ac, { type: "peaking", frequency: 3200, Q: 1, gain: 3 });
+    const air = new BiquadFilterNode(ac, { type: "highshelf", frequency: 7000, gain: 2 });
+    const leveller = new DynamicsCompressorNode(ac, { threshold: -26, knee: 12, ratio: 3.5, attack: 0.004, release: 0.22 });
+    const makeUp = new GainNode(ac, { gain: 2 });
+    const limiter = new DynamicsCompressorNode(ac, { threshold: -1.5, knee: 0, ratio: 20, attack: 0.001, release: 0.06 });
+    const out = ac.createMediaStreamDestination();
+    out.channelCount = 1;
+    out.channelCountMode = "explicit";
+    const chain: AudioNode[] = [source, ...(rnnoise ? [rnnoise] : []), lowCut, presence, air, leveller, makeUp, limiter, out];
+    chain.slice(1).forEach((node, i) => chain[i].connect(node));
+    out.stream.getAudioTracks().forEach((t) => {
+      t.contentHint = "speech";
+    });
+    releases.set(out.stream, () => {
+      raw.getTracks().forEach((t) => t.stop());
+      rnnoise?.destroy();
+      ac.close().catch(() => {});
+    });
+    return out.stream;
+  } catch (err) {
+    rnnoise?.destroy();
+    ac.close().catch(() => {});
+    throw err;
+  }
+};
+
+/** The microphone for a call, cleaned up for speech. Stop it with releaseMicrophone. */
+export const getMicrophone = async (): Promise<MediaStream> => {
+  const model = await loadNoiseModel();
+  const raw = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: !model, // RNNoise does this job better
+      autoGainControl: true,
+      channelCount: { ideal: 1 },
+      sampleRate: { ideal: 48000 },
+    },
+    video: false,
+  });
+  raw.getAudioTracks().forEach((t) => {
+    t.contentHint = "speech";
+  });
+  try {
+    return await enhanceVoice(raw, model);
+  } catch {
+    return raw;
+  }
+};
+
+/** A slightly deeper playout buffer for incoming voice: absorbs Wi-Fi hiccups so words don't break
+    up or turn robotic (adds about 50 ms of delay, not noticeable in conversation). */
+export const steadyPlayout = (receiver: RTCRtpReceiver) => {
+  // property names differ by browser and by TypeScript lib version, so they are set loosely
+  const r = receiver as unknown as Record<string, unknown>;
+  try {
+    if ("jitterBufferTarget" in r) r.jitterBufferTarget = 80;
+    else if ("playoutDelayHint" in r) r.playoutDelayHint = 0.08;
+  } catch {
+    // not supported: the browser's own buffer is used
+  }
+};
+
+/** Puts loss-protected Opus (RED) first, then plain Opus, wherever the browser offers them. */
+export const preferVoiceCodecs = (pc: RTCPeerConnection) => {
+  const caps = typeof RTCRtpReceiver !== "undefined" ? RTCRtpReceiver.getCapabilities?.("audio") : null;
+  if (!caps) return;
+  const rank = (mime: string) => (mime.toLowerCase() === "audio/red" ? 0 : mime.toLowerCase() === "audio/opus" ? 1 : 2);
+  const codecs = [...caps.codecs].sort((a, b) => rank(a.mimeType) - rank(b.mimeType));
+  pc.getTransceivers().forEach((t) => {
+    if (t.receiver.track.kind !== "audio" || typeof t.setCodecPreferences !== "function") return;
+    try {
+      t.setCodecPreferences(codecs);
+    } catch {
+      // keep the browser's own order
+    }
+  });
+};
+
+/** Asks the other side to send clearer Opus: the given bitrate, full band, loss recovery, no silence gaps. */
+export const tuneOpus = (desc: RTCSessionDescriptionInit, kbps = VOICE_KBPS): RTCSessionDescriptionInit => {
+  const pt = desc.sdp?.match(/a=rtpmap:(\d+) opus\/48000/i)?.[1];
+  if (!desc.sdp || !pt) return desc;
+  const wanted: Record<string, string> = {
+    useinbandfec: "1",
+    usedtx: "0",
+    stereo: "0",
+    maxplaybackrate: "48000",
+    maxaveragebitrate: String(kbps * 1000),
+  };
+  const line = new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`);
+  const params = new Map<string, string>();
+  (desc.sdp.match(line)?.[1] || "").split(";").forEach((p) => {
+    const [key, ...value] = p.trim().split("=");
+    if (key) params.set(key, value.join("="));
+  });
+  Object.entries(wanted).forEach(([key, value]) => params.set(key, value));
+  const fmtp = `a=fmtp:${pt} ${Array.from(params, ([key, value]) => (value ? `${key}=${value}` : key)).join(";")}`;
+  const sdp = line.test(desc.sdp)
+    ? desc.sdp.replace(line, fmtp)
+    : desc.sdp.replace(new RegExp(`(a=rtpmap:${pt} opus/48000[^\\r\\n]*)`, "i"), `$1\r\n${fmtp}`);
+  return { type: desc.type, sdp };
+};
+
+/** What a connection attempt saw, for the server log: kinds and counts of network paths, no addresses. */
+export const connectionReport = async (pc: RTCPeerConnection) => {
+  const local: Record<string, number> = { host: 0, srflx: 0, prflx: 0, relay: 0 };
+  const remote: Record<string, number> = { host: 0, srflx: 0, prflx: 0, relay: 0 };
+  const pairs: Record<string, number> = { succeeded: 0, failed: 0, other: 0 };
+  (await pc.getStats()).forEach((s: { type: string; candidateType?: string; state?: string }) => {
+    if (s.type === "local-candidate" && s.candidateType && s.candidateType in local) local[s.candidateType] += 1;
+    else if (s.type === "remote-candidate" && s.candidateType && s.candidateType in remote) remote[s.candidateType] += 1;
+    else if (s.type === "candidate-pair") pairs[s.state === "succeeded" || s.state === "failed" ? s.state : "other"] += 1;
+  });
+  return {
+    ice: pc.iceConnectionState,
+    conn: pc.connectionState,
+    gathering: pc.iceGatheringState,
+    signaling: pc.signalingState,
+    local,
+    remote,
+    pairs,
+    ua: navigator.userAgent.match(/(Edg|OPR|Firefox|Chrome|Safari)\/[\d.]+/)?.[0],
+  };
+};
+
+/** Measures how loud several audio streams are (0..1), for the speaking rings. One audio context for all. */
+export const createLevelMeter = () => {
+  const levels = new Map<number, number>();
+  const sources = new Map<number, { analyser: AnalyserNode; data: Uint8Array<ArrayBuffer>; node: MediaStreamAudioSourceNode }>();
+  let ac: AudioContext | null = null;
+  let raf = 0;
+
+  const tick = () => {
+    sources.forEach((s, key) => {
+      s.analyser.getByteTimeDomainData(s.data);
+      let sum = 0;
+      for (let i = 0; i < s.data.length; i += 1) sum += Math.abs(s.data[i] - 128);
+      const level = Math.min(1, sum / s.data.length / 18);
+      levels.set(key, (levels.get(key) || 0) * 0.7 + level * 0.3);
+    });
+    raf = requestAnimationFrame(tick);
+  };
+
+  return {
+    levels,
+    add(key: number, stream: MediaStream) {
+      try {
+        if (!ac) {
+          const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (!AC) return;
+          ac = new AC();
+          tick();
+        }
+        this.remove(key);
+        const node = ac.createMediaStreamSource(stream);
+        const analyser = ac.createAnalyser();
+        analyser.fftSize = 512;
+        node.connect(analyser);
+        sources.set(key, { analyser, data: new Uint8Array(analyser.frequencyBinCount), node });
+      } catch {
+        // the meter is only decoration
+      }
+    },
+    remove(key: number) {
+      const s = sources.get(key);
+      if (s) s.node.disconnect();
+      sources.delete(key);
+      levels.delete(key);
+    },
+    stop() {
+      cancelAnimationFrame(raf);
+      sources.forEach((s) => s.node.disconnect());
+      sources.clear();
+      levels.clear();
+      ac?.close().catch(() => {});
+      ac = null;
+    },
+  };
+};

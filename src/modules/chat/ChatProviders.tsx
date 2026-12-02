@@ -1,0 +1,47 @@
+import React, { useEffect } from "react";
+import { socket } from "../../hooks/socket";
+import { useAppDispatch, useAppSelector } from "../../app/store/store";
+import { CallProvider } from "../calls/CallProvider";
+import { useGetChatMeQuery } from "./api/chatEndPoints";
+import { useChatRealtime } from "./hooks/useChatRealtime";
+import { resetChat } from "./store/chatSlice";
+
+/* Opens the live connection while someone is signed in, keeps chat state in sync and mounts the
+   call cards, so messages and incoming calls reach every page of the app (and the chat tab). */
+const ChatProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const dispatch = useAppDispatch();
+  const token = useAppSelector((s) => s.userSlice.token);
+  const { data: meRes } = useGetChatMeQuery(undefined, { skip: !token });
+
+  useChatRealtime(meRes?.data?.id ?? null);
+
+  useEffect(() => {
+    if (!token) {
+      socket.disconnect();
+      dispatch(resetChat());
+      return;
+    }
+    // a new login replaces the old connection
+    if (socket.connected) socket.disconnect();
+    socket.connect();
+    // a refused login is left to the API's own session check (it signs the user out);
+    // anything else (server restarting, network) is retried
+    let retry: number | null = null;
+    const onConnectError = (err: Error) => {
+      if (err.message === "not_signed_in") return;
+      if (retry) window.clearTimeout(retry);
+      retry = window.setTimeout(() => {
+        if (!socket.connected) socket.connect();
+      }, 5000);
+    };
+    socket.on("connect_error", onConnectError);
+    return () => {
+      if (retry) window.clearTimeout(retry);
+      socket.off("connect_error", onConnectError);
+    };
+  }, [token, dispatch]);
+
+  return <CallProvider>{children}</CallProvider>;
+};
+
+export default ChatProviders;

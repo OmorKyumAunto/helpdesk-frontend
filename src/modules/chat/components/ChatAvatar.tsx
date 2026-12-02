@@ -1,0 +1,106 @@
+import React from "react";
+import { Users } from "lucide-react";
+import { useAppSelector } from "../../../app/store/store";
+
+/* Round initials avatar in a soft colour picked from the name (there are no profile photos).
+   People show a green dot while they are online; groups show a small group badge instead.
+   The `cv-avatar` class is shared with the call cards (modules/calls/CallOverlay.css). */
+
+const PALETTE: Array<[string, string]> = [
+  ["#e7eefc", "#2f4f9e"],
+  ["#e8f1ea", "#3f6b4b"],
+  ["#f6ecf8", "#7a3b8f"],
+  ["#fdf0e6", "#9a5420"],
+  ["#e6f4f4", "#22706f"],
+  ["#f3efe6", "#6b5a2e"],
+  ["#fbe9ee", "#9b2f4f"],
+  ["#eceafd", "#4b3fb0"],
+];
+
+const hash = (text: string) => {
+  let h = 0;
+  for (let i = 0; i < text.length; i += 1) h = (h * 31 + text.charCodeAt(i)) | 0;
+  return Math.abs(h);
+};
+
+export const initialsOf = (name?: string | null) => {
+  const words = (name || "?").replace(/[_.-]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+};
+
+type Props = {
+  name?: string | null;
+  size?: number;
+  group?: boolean;
+  /** a person: shows the online dot from live presence */
+  userId?: number | null;
+  className?: string;
+};
+
+const ChatAvatar: React.FC<Props> = ({ name, size = 44, group = false, userId, className }) => {
+  const [bg, ink] = PALETTE[hash(name || "?") % PALETTE.length];
+  const online = useAppSelector((s) => (!group && userId ? !!s.chat.onlineMap[userId] : false));
+  const dot = Math.round(Math.min(14, Math.max(9, size * 0.26)));
+  return (
+    <span
+      className={`cv-avatar${className ? ` ${className}` : ""}`}
+      style={{
+        position: "relative",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        background: bg,
+        color: ink,
+        fontWeight: 700,
+        fontSize: Math.round(size * 0.36),
+        letterSpacing: "-0.02em",
+        userSelect: "none",
+      }}
+      aria-hidden="true"
+    >
+      {initialsOf(name)}
+      {group && (
+        <i
+          style={{
+            position: "absolute",
+            right: -2,
+            bottom: -2,
+            width: Math.max(16, size * 0.4),
+            height: Math.max(16, size * 0.4),
+            borderRadius: "50%",
+            background: "#fff",
+            color: ink,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            boxShadow: "0 0 0 2px #fff",
+          }}
+        >
+          <Users size={Math.max(9, Math.round(size * 0.22))} strokeWidth={2.4} />
+        </i>
+      )}
+      {online && (
+        <i
+          style={{
+            position: "absolute",
+            right: 0,
+            bottom: 0,
+            width: dot,
+            height: dot,
+            borderRadius: "50%",
+            background: "#22c55e",
+            boxShadow: "0 0 0 2px #fff",
+          }}
+        />
+      )}
+    </span>
+  );
+};
+
+export default ChatAvatar;

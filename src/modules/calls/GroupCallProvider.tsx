@@ -1,0 +1,752 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronDown, Mic, MicOff, Phone } from "lucide-react";
+import HangUpIcon from "./HangUpIcon";
+import { socket } from "../../hooks/socket";
+import ChatAvatar from "../chat/components/ChatAvatar";
+import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
+import {
+  FALLBACK_ICE,
+  GROUP_VOICE_KBPS,
+  connectionReport,
+  createLevelMeter,
+  fmtClock,
+  getMicrophone,
+  preferVoiceCodecs,
+  releaseMicrophone,
+  steadyPlayout,
+  tuneOpus,
+} from "./callMedia";
+
+/* Group voice calls in group chats, ported from Amar Kotha (WebRTC mesh: everyone connects directly
+   to everyone else, so there is no media server). The server (socket/groupCalls.js) rings the group,
+   keeps who is in the call and passes connection details between pairs of members.
+   Whoever joins connects to each person already in the call; the others answer. */
+
+type Member = { id: number; name: string };
+
+export type GroupRoom = {
+  call_id: string;
+  conversation_id: number;
+  group_name?: string;
+  call_type?: "group";
+  started_by: Member;
+  started_at: number;
+  members: Member[];
+  max: number;
+};
+
+type Phase = "idle" | "incoming" | "joining" | "active" | "ended";
+type Link = "connecting" | "connected" | "failed";
+
+type GroupState = {
+  phase: Phase;
+  room: GroupRoom | null; // the call on the card (ringing, or the one I'm in)
+  me: Member | null;
+  links: Record<number, Link>; // my connection to each other member
+  joinedAt: number | null;
+  muted: boolean;
+  ringing: number; // people being rung when I started it
+  notice: string | null;
+};
+
+type GroupCallApi = {
+  state: GroupState;
+  /** Live calls in my groups, by conversation id (for "Join" in the chat). */
+  rooms: Record<number, GroupRoom>;
+  startGroupCall: (options: { conversationId: number; title: string }) => void;
+  join: (callId?: string) => void;
+  decline: () => void;
+  leave: () => void;
+  toggleMute: () => void;
+};
+
+type JoinReply = {
+  ok: boolean;
+  message?: string;
+  call_id?: string;
+  you?: Member;
+  peers?: Member[];
+  iceServers?: RTCIceServer[];
+  room?: GroupRoom;
+  ringing?: number;
+};
+
+// offerer: this side made the offer (it is the one that retries); timers: retry / give-up
+type Peer = { pc: RTCPeerConnection; pending: RTCIceCandidateInit[]; audio: HTMLAudioElement; offerer: boolean; timers: number[] };
+
+const IDLE: GroupState = { phase: "idle", room: null, me: null, links: {}, joinedAt: null, muted: false, ringing: 0, notice: null };
+
+const ENDED_TEXT: Record<string, string> = {
+  no_answer: "No one joined",
+  everyone_left: "Everyone left",
+  hangup: "Call ended",
+};
+
+const GroupCallContext = createContext<GroupCallApi | null>(null);
+
+/** Group call controls, or null outside the signed-in app. */
+export const useGroupCall = () => useContext(GroupCallContext);
+
+/** Phases where the user is busy with a group call (can't start another call). */
+export const inGroupCall = (state?: GroupState | null) => !!state && (state.phase === "joining" || state.phase === "active");
+
+export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<GroupState>(IDLE);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [rooms, setRooms] = useState<Record<number, GroupRoom>>({});
+  const roomsRef = useRef(rooms);
+  roomsRef.current = rooms;
+
+  const callIdRef = useRef<string | null>(null);
+  const localRef = useRef<MediaStream | null>(null);
+  const iceRef = useRef<RTCIceServer[]>(FALLBACK_ICE);
+  const peers = useRef(new Map<number, Peer>());
+  const meter = useRef<ReturnType<typeof createLevelMeter> | null>(null);
+  const audioBox = useRef<HTMLDivElement | null>(null);
+  const endTimer = useRef<number | null>(null);
+  const titleRef = useRef<{ original: string; timer: number } | null>(null);
+  const attemptRef = useRef(0); // bumps on every cleanup, so late replies from a finished call are ignored
+
+  const levelOf = useCallback((id: number) => meter.current?.levels.get(id) || 0, []);
+
+  const signal = (to: number, data: unknown) => {
+    if (callIdRef.current) socket.emit("gcall:signal", { call_id: callIdRef.current, to, data });
+  };
+
+  const stopTitle = () => {
+    if (!titleRef.current) return;
+    window.clearInterval(titleRef.current.timer);
+    document.title = titleRef.current.original;
+    titleRef.current = null;
+  };
+
+  const flashTitle = (text: string) => {
+    stopTitle();
+    const original = document.title;
+    let on = false;
+    const timer = window.setInterval(() => {
+      on = !on;
+      document.title = on ? text : original;
+    }, 1000);
+    titleRef.current = { original, timer };
+  };
+
+  const setLink = (id: number, link: Link) =>
+    setState((s) => (s.links[id] === link ? s : { ...s, links: { ...s.links, [id]: link } }));
+
+  const dropPeer = (id: number) => {
+    const peer = peers.current.get(id);
+    if (!peer) return;
+    peers.current.delete(id);
+    peer.timers.forEach((t) => window.clearTimeout(t));
+    peer.pc.close();
+    peer.audio.srcObject = null;
+    peer.audio.remove();
+    meter.current?.remove(id);
+  };
+
+  /** Stops sound, microphone and every connection; keeps the card for a moment with a note, then hides it. */
+  const cleanup = useCallback((notice: string | null, withTone = true) => {
+    attemptRef.current += 1;
+    stopTones();
+    stopTitle();
+    [...peers.current.keys()].forEach(dropPeer);
+    meter.current?.stop();
+    meter.current = null;
+    releaseMicrophone(localRef.current);
+    localRef.current = null;
+    callIdRef.current = null;
+    if (endTimer.current) window.clearTimeout(endTimer.current);
+    if (notice) {
+      if (withTone) playEndTone();
+      setState((s) => ({ ...s, phase: "ended", notice, links: {} }));
+      endTimer.current = window.setTimeout(() => setState(IDLE), 2400);
+    } else {
+      setState(IDLE);
+    }
+    // the helpers only touch refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** The connection to one other member, made on first use. */
+  const peerFor = (id: number): Peer | null => {
+    const existing = peers.current.get(id);
+    if (existing) return existing;
+    const stream = localRef.current;
+    if (!stream) return null;
+    const pc = new RTCPeerConnection({ iceServers: iceRef.current });
+    const audio = document.createElement("audio");
+    audio.autoplay = true;
+    audio.setAttribute("playsinline", "");
+    audioBox.current?.appendChild(audio);
+    const peer: Peer = { pc, pending: [], audio, offerer: false, timers: [] };
+    peers.current.set(id, peer);
+    // not connected after a while: the side that offered tries new network paths once, then "Can't connect"
+    const connected = () => pc.connectionState === "connected" || pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed";
+    peer.timers.push(
+      window.setTimeout(async () => {
+        if (peers.current.get(id) !== peer || connected() || !peer.offerer || pc.signalingState !== "stable") return;
+        try {
+          const offer = await pc.createOffer({ iceRestart: true });
+          await pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
+          signal(id, { type: "offer", sdp: pc.localDescription });
+        } catch {
+          // the give-up timer marks it
+        }
+      }, 12000),
+      window.setTimeout(async () => {
+        if (peers.current.get(id) !== peer || connected()) return;
+        setLink(id, "failed");
+        try {
+          const report = await connectionReport(pc);
+          socket.emit("call:diag", { call_id: callIdRef.current, reason: "group-person", role: peer.offerer ? "offerer" : "answerer", ...report });
+        } catch {
+          // best effort
+        }
+      }, 30000),
+    );
+
+    pc.onicecandidate = (e) => {
+      if (e.candidate) signal(id, { type: "ice", candidate: e.candidate.toJSON() });
+    };
+    pc.ontrack = (e) => {
+      const remote = e.streams[0] || new MediaStream([e.track]);
+      steadyPlayout(e.receiver);
+      audio.srcObject = remote;
+      audio.play().catch(() => {});
+      meter.current?.add(id, remote);
+    };
+    const onState = () => {
+      if (peers.current.get(id) !== peer) return;
+      const conn = pc.connectionState;
+      const ice = pc.iceConnectionState;
+      if (conn === "connected" || ice === "connected" || ice === "completed") setLink(id, "connected");
+      else if (conn === "failed" || ice === "failed") setLink(id, "failed");
+      else if (conn === "disconnected" || ice === "disconnected") setLink(id, "connecting");
+    };
+    pc.onconnectionstatechange = onState;
+    pc.oniceconnectionstatechange = onState;
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    setLink(id, "connecting");
+    return peer;
+  };
+
+  const flush = async (peer: Peer) => {
+    const queued = peer.pending;
+    peer.pending = [];
+    for (const c of queued) {
+      await peer.pc.addIceCandidate(c).catch(() => {});
+    }
+  };
+
+  /** Connects to someone already in the call (the newcomer makes the offer). */
+  const callPeer = async (member: Member) => {
+    const peer = peerFor(member.id);
+    if (!peer) return;
+    peer.offerer = true;
+    preferVoiceCodecs(peer.pc);
+    const offer = await peer.pc.createOffer();
+    await peer.pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
+    signal(member.id, { type: "offer", sdp: peer.pc.localDescription });
+  };
+
+  /** Starts or joins a call: microphone first, then the server puts us in and we connect to everyone. */
+  const enter = async (event: "gcall:start" | "gcall:join", payload: object, preview: GroupRoom) => {
+    const from = stateRef.current.phase;
+    if (from !== "idle" && from !== "ended" && from !== "incoming") return;
+    if (endTimer.current) window.clearTimeout(endTimer.current);
+    stopTones();
+    stopTitle();
+    setState({ ...IDLE, phase: "joining", room: preview });
+    const attempt = attemptRef.current;
+    let stream: MediaStream;
+    try {
+      stream = await getMicrophone();
+    } catch {
+      if (attempt !== attemptRef.current) return;
+      if (from === "incoming") socket.emit("gcall:decline", { call_id: preview.call_id });
+      cleanup("Microphone blocked. Allow it in the browser to call.", false);
+      return;
+    }
+    if (attempt !== attemptRef.current) {
+      releaseMicrophone(stream); // left while the browser asked for the microphone
+      return;
+    }
+    localRef.current = stream;
+    socket.timeout(8000).emit(event, payload, (err: unknown, res?: JoinReply) => {
+      if (attempt !== attemptRef.current) {
+        if (res?.ok && res.call_id) socket.emit("gcall:leave", { call_id: res.call_id }); // left before the server answered
+        return;
+      }
+      if (err || !res?.ok || !res.call_id || !res.room) {
+        cleanup(res?.message || "Could not join the call.", false);
+        return;
+      }
+      const room = res.room;
+      callIdRef.current = res.call_id;
+      iceRef.current = res.iceServers?.length ? res.iceServers : FALLBACK_ICE;
+      meter.current = createLevelMeter();
+      if (res.you) meter.current.add(res.you.id, stream); // my own speaking ring
+      setState({ ...IDLE, phase: "active", room, me: res.you || null, joinedAt: Date.now(), ringing: res.ringing || 0 });
+      setRooms((r) => ({ ...r, [room.conversation_id]: room }));
+      (res.peers || []).forEach((member) => {
+        callPeer(member).catch(() => setLink(member.id, "failed"));
+      });
+    });
+  };
+
+  /* ── Actions ── */
+
+  const startGroupCall: GroupCallApi["startGroupCall"] = ({ conversationId, title }) => {
+    const live = roomsRef.current[conversationId];
+    if (live) return void enter("gcall:join", { call_id: live.call_id }, live);
+    void enter(
+      "gcall:start",
+      { conversation_id: conversationId },
+      { call_id: "", conversation_id: conversationId, group_name: title, started_by: { id: 0, name: "" }, started_at: Date.now(), members: [], max: 8 },
+    );
+  };
+
+  const join: GroupCallApi["join"] = (callId) => {
+    const s = stateRef.current;
+    const room = callId ? Object.values(roomsRef.current).find((r) => r.call_id === callId) : s.room;
+    if (room?.call_id) void enter("gcall:join", { call_id: room.call_id }, room);
+  };
+
+  const decline = () => {
+    const s = stateRef.current;
+    if (s.phase !== "incoming" || !s.room) return;
+    socket.emit("gcall:decline", { call_id: s.room.call_id });
+    cleanup(null); // the chat still shows "Join" while the call is on
+  };
+
+  const leave = () => {
+    const s = stateRef.current;
+    if (s.phase === "incoming") return decline();
+    if (callIdRef.current) socket.emit("gcall:leave", { call_id: callIdRef.current });
+    cleanup(s.phase === "active" && s.joinedAt ? `You left · ${fmtClock(Date.now() - s.joinedAt)}` : "Call cancelled");
+  };
+
+  const toggleMute = () => {
+    const stream = localRef.current;
+    if (!stream) return;
+    const muted = !stateRef.current.muted;
+    stream.getAudioTracks().forEach((t) => {
+      t.enabled = !muted;
+    });
+    setState((s) => ({ ...s, muted }));
+  };
+
+  /* ── Server events ── */
+
+  useEffect(() => {
+    const putRoom = (room: GroupRoom) => setRooms((r) => ({ ...r, [room.conversation_id]: room }));
+
+    const onIncoming = (room: GroupRoom) => {
+      putRoom(room);
+      const phase = stateRef.current.phase;
+      if (phase !== "idle" && phase !== "ended") return;
+      if (endTimer.current) window.clearTimeout(endTimer.current);
+      setState({ ...IDLE, phase: "incoming", room });
+      playRingtone();
+      flashTitle(`📞 ${room.started_by.name} started a group call…`);
+    };
+
+    const onRingStop = (p: { call_id: string }) => {
+      const s = stateRef.current;
+      if (s.phase === "incoming" && s.room?.call_id === p.call_id) cleanup(null);
+    };
+
+    const onUpdate = (room: GroupRoom) => {
+      putRoom(room);
+      setState((s) => (s.room?.call_id === room.call_id && s.phase !== "ended" ? { ...s, room } : s));
+    };
+
+    const onClosed = (p: { call_id: string; conversation_id: number }) => {
+      setRooms((r) => {
+        if (r[p.conversation_id]?.call_id !== p.call_id) return r;
+        const next = { ...r };
+        delete next[p.conversation_id];
+        return next;
+      });
+      const s = stateRef.current;
+      if (s.phase === "incoming" && s.room?.call_id === p.call_id) cleanup(null);
+    };
+
+    const onPeerJoined = (p: { call_id: string; peer: Member }) => {
+      if (p.call_id !== callIdRef.current) return;
+      playJoinTone();
+      setLink(p.peer.id, "connecting"); // they will send an offer
+    };
+
+    const onPeerLeft = (p: { call_id: string; user_id: number }) => {
+      if (p.call_id !== callIdRef.current) return;
+      dropPeer(p.user_id);
+      playLeaveTone();
+      setState((s) => {
+        const links = { ...s.links };
+        delete links[p.user_id];
+        return { ...s, links };
+      });
+    };
+
+    const onSignal = async (p: { call_id: string; from: number; data: { type: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit } }) => {
+      if (p.call_id !== callIdRef.current) return;
+      const { from, data } = p;
+      try {
+        if (data.type === "offer" && data.sdp) {
+          const peer = peerFor(from);
+          if (!peer) return;
+          await peer.pc.setRemoteDescription(data.sdp);
+          await flush(peer);
+          preferVoiceCodecs(peer.pc);
+          const answer = await peer.pc.createAnswer();
+          await peer.pc.setLocalDescription(tuneOpus(answer, GROUP_VOICE_KBPS));
+          signal(from, { type: "answer", sdp: peer.pc.localDescription });
+        } else if (data.type === "answer" && data.sdp) {
+          const peer = peers.current.get(from);
+          if (!peer) return;
+          await peer.pc.setRemoteDescription(data.sdp);
+          await flush(peer);
+        } else if (data.type === "ice" && data.candidate) {
+          const peer = peers.current.get(from);
+          if (!peer) return;
+          if (peer.pc.remoteDescription) await peer.pc.addIceCandidate(data.candidate).catch(() => {});
+          else peer.pending.push(data.candidate);
+        }
+      } catch {
+        setLink(from, "failed");
+      }
+    };
+
+    const onEnded = (p: { call_id: string; reason: string }) => {
+      if (p.call_id !== callIdRef.current) return;
+      const s = stateRef.current;
+      const base = ENDED_TEXT[p.reason] || "Call ended";
+      cleanup(p.reason !== "no_answer" && s.joinedAt ? `${base} · ${fmtClock(Date.now() - s.joinedAt)}` : base);
+    };
+
+    const onConnect = () => {
+      socket.timeout(5000).emit("gcall:rooms", null, (err: unknown, res?: { ok: boolean; rooms: GroupRoom[] }) => {
+        if (err || !res?.ok) return;
+        setRooms(Object.fromEntries(res.rooms.map((r) => [r.conversation_id, r])));
+      });
+      // back after a short drop: the server held my place in the call for 20 seconds
+      const callId = callIdRef.current;
+      if (!callId || stateRef.current.phase !== "active") return;
+      const attempt = attemptRef.current;
+      socket.timeout(8000).emit("gcall:resume", { call_id: callId }, (err: unknown, res?: { ok: boolean; room?: GroupRoom }) => {
+        if (attempt !== attemptRef.current) return;
+        if (err || !res?.ok) return cleanup("Connection lost");
+        const room = res.room;
+        setState((s) => ({ ...s, notice: null, room: room || s.room }));
+      });
+    };
+
+    const onDisconnect = () => {
+      setRooms({});
+      const s = stateRef.current;
+      if (!callIdRef.current && s.phase !== "incoming") return;
+      if (s.phase === "incoming" || s.phase === "joining") return cleanup(null);
+      setState((prev) => ({ ...prev, notice: "Reconnecting…" }));
+    };
+
+    // someone's connection came back: if this side made the offer and the audio is gone, try new paths
+    const onPeerResumed = async (p: { call_id: string; user_id: number }) => {
+      if (p.call_id !== callIdRef.current) return;
+      const peer = peers.current.get(p.user_id);
+      if (!peer || !peer.offerer || peer.pc.signalingState !== "stable") return;
+      if (peer.pc.connectionState === "connected" || peer.pc.iceConnectionState === "connected") return;
+      try {
+        const offer = await peer.pc.createOffer({ iceRestart: true });
+        await peer.pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
+        signal(p.user_id, { type: "offer", sdp: peer.pc.localDescription });
+      } catch {
+        // the per-person timers mark it as failed
+      }
+    };
+
+    socket.on("gcall:peer-resumed", onPeerResumed);
+    socket.on("gcall:incoming", onIncoming);
+    socket.on("gcall:ring-stop", onRingStop);
+    socket.on("gcall:update", onUpdate);
+    socket.on("gcall:closed", onClosed);
+    socket.on("gcall:peer-joined", onPeerJoined);
+    socket.on("gcall:peer-left", onPeerLeft);
+    socket.on("gcall:signal", onSignal);
+    socket.on("gcall:ended", onEnded);
+    socket.on("connect", onConnect);
+    socket.on("disconnect", onDisconnect);
+    if (socket.connected) onConnect();
+    return () => {
+      socket.off("gcall:peer-resumed", onPeerResumed);
+      socket.off("gcall:incoming", onIncoming);
+      socket.off("gcall:ring-stop", onRingStop);
+      socket.off("gcall:update", onUpdate);
+      socket.off("gcall:closed", onClosed);
+      socket.off("gcall:peer-joined", onPeerJoined);
+      socket.off("gcall:peer-left", onPeerLeft);
+      socket.off("gcall:signal", onSignal);
+      socket.off("gcall:ended", onEnded);
+      socket.off("connect", onConnect);
+      socket.off("disconnect", onDisconnect);
+    };
+    // handlers read live values through refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // leave if the page is closed mid-call
+  useEffect(() => {
+    const onUnload = () => {
+      if (callIdRef.current) socket.emit("gcall:leave", { call_id: callIdRef.current });
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onUnload);
+      onUnload();
+      cleanup(null, false);
+    };
+  }, [cleanup]);
+
+  const api = useMemo<GroupCallApi>(
+    () => ({ state, rooms, startGroupCall, join, decline, leave, toggleMute }),
+    // the actions read live values through refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state, rooms],
+  );
+
+  return (
+    <GroupCallContext.Provider value={api}>
+      {children}
+      <div ref={audioBox} hidden />
+      {createPortal(<GroupCallCard api={api} levelOf={levelOf} />, document.body)}
+    </GroupCallContext.Provider>
+  );
+};
+
+/* ───────── The floating group call card ───────── */
+
+const STACK = 3; // avatars shown in the pill before "+N"
+
+const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => number }> = ({ api, levelOf }) => {
+  const { state } = api;
+  const [now, setNow] = useState(Date.now());
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const active = state.phase === "active";
+
+  useEffect(() => {
+    if (!active) {
+      setOpen(false);
+      return;
+    }
+    const t = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, [active]);
+
+  // speaking rings: every avatar with data-speak follows that person's voice
+  useEffect(() => {
+    if (!active) return;
+    let raf = 0;
+    const tick = () => {
+      rootRef.current?.querySelectorAll<HTMLElement>("[data-speak]").forEach((el) => {
+        const level = levelOf(Number(el.dataset.speak));
+        el.style.transform = `scale(${1 + level * 0.18})`;
+        el.style.opacity = String(Math.min(1, level * 4));
+      });
+      rootRef.current?.querySelectorAll<HTMLElement>("[data-row]").forEach((el) => {
+        el.classList.toggle("is-speaking", levelOf(Number(el.dataset.row)) > 0.12);
+      });
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [active, levelOf]);
+
+  const room = state.room;
+  const me = state.me;
+  // me first, then everyone else in the order they joined
+  const members = room ? [...room.members].sort((a, b) => (a.id === me?.id ? -1 : b.id === me?.id ? 1 : 0)) : [];
+  const others = members.filter((m) => m.id !== me?.id);
+  const stack = (state.phase === "incoming" ? members : others.length ? others : members).slice(0, STACK);
+  const extra = (state.phase === "incoming" ? members : others.length ? others : members).length - stack.length;
+  const title = room?.group_name || "Group call";
+
+  const status =
+    state.phase === "incoming"
+      ? `Group call · ${room?.started_by.name || "Someone"}${members.length > 1 ? ` + ${members.length - 1}` : ""}`
+      : state.phase === "joining"
+        ? "Joining…"
+        : state.phase === "active"
+          ? state.notice
+            ? state.notice
+            : others.length === 0
+            ? state.ringing
+              ? `Ringing ${state.ringing} ${state.ringing === 1 ? "person" : "people"}…`
+              : "Waiting for others to join…"
+            : `${members.length} in call · ${fmtClock(now - (state.joinedAt || now))}`
+          : state.notice || "Call ended";
+
+  const visible = state.phase !== "idle";
+
+  return (
+    <div className="callcard-dock">
+      <AnimatePresence>
+        {visible && (
+          <motion.div
+            ref={rootRef}
+            className="gcall-wrap"
+            initial={{ opacity: 0, y: -36, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -28, scale: 0.94, transition: { duration: 0.2 } }}
+            transition={{ type: "spring", stiffness: 340, damping: 26 }}
+          >
+            <motion.div
+              layout
+              className={`callcard gcall is-${state.phase}`}
+              role="dialog"
+              aria-live="polite"
+              aria-label={`Group call in ${title}`}
+            >
+              <div className="callcard-who">
+                <span className={`gcall-stack${state.phase === "incoming" ? " is-ringing" : ""}`}>
+                  <AnimatePresence initial={false}>
+                    {stack.map((m) => (
+                      <motion.span
+                        key={m.id}
+                        className="gcall-av"
+                        title={m.name}
+                        initial={{ opacity: 0, scale: 0.4 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.4 }}
+                        transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                      >
+                        <i className="gcall-speak" data-speak={m.id} />
+                        <ChatAvatar name={m.name} size={34} />
+                      </motion.span>
+                    ))}
+                    {stack.length === 0 && (
+                      <motion.span key="empty" className="gcall-av" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                        <ChatAvatar name={title} group size={34} />
+                      </motion.span>
+                    )}
+                    {extra > 0 && (
+                      <motion.span key="more" className="gcall-av gcall-more" initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.4 }}>
+                        +{extra}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </span>
+                <div className="callcard-text">
+                  <div className="callcard-name">{title}</div>
+                  <div className={`callcard-status${state.phase === "active" && others.length ? " is-live" : ""}`}>{status}</div>
+                </div>
+              </div>
+
+              {state.phase !== "ended" && (
+                <div className="callcard-actions">
+                  {state.phase === "incoming" ? (
+                    <>
+                      <button type="button" className="callcard-btn is-decline" onClick={api.decline} aria-label="Decline">
+                        <HangUpIcon />
+                      </button>
+                      <button type="button" className="callcard-btn is-accept" onClick={() => api.join()} aria-label="Join">
+                        <Phone size={20} />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className={`callcard-btn is-list${open ? " is-open" : ""}`}
+                        onClick={() => setOpen((v) => !v)}
+                        disabled={!active}
+                        aria-label={open ? "Hide people in the call" : "Show people in the call"}
+                        aria-expanded={open}
+                      >
+                        <ChevronDown size={19} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`callcard-btn is-mute${state.muted ? " is-on" : ""}`}
+                        onClick={api.toggleMute}
+                        disabled={!active}
+                        aria-label={state.muted ? "Unmute" : "Mute"}
+                        aria-pressed={state.muted}
+                      >
+                        {state.muted ? <MicOff size={19} /> : <Mic size={19} />}
+                      </button>
+                      <button type="button" className="callcard-btn is-decline" onClick={api.leave} aria-label="Leave call">
+                        <HangUpIcon />
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </motion.div>
+
+            <AnimatePresence>
+              {open && active && (
+                <motion.div
+                  className="gcall-list"
+                  initial={{ opacity: 0, y: -10, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -8, scale: 0.97, transition: { duration: 0.15 } }}
+                  transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                >
+                  <div className="gcall-list-head">
+                    In this call · {members.length}/{room?.max || 8}
+                  </div>
+                  <AnimatePresence initial={false}>
+                    {members.map((m) => {
+                      const isMe = m.id === me?.id;
+                      const link = isMe ? "connected" : state.links[m.id] || "connecting";
+                      return (
+                        <motion.div
+                          key={m.id}
+                          layout
+                          className={`gcall-row is-${link}`}
+                          data-row={m.id}
+                          initial={{ opacity: 0, x: -10 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: 10 }}
+                        >
+                          <span className="gcall-av is-row">
+                            <i className="gcall-speak" data-speak={m.id} />
+                            <ChatAvatar name={m.name} size={30} />
+                          </span>
+                          <span className="gcall-row-name">
+                            {m.name}
+                            {isMe && <em> (you)</em>}
+                          </span>
+                          <span className="gcall-row-state">
+                            {isMe && state.muted ? (
+                              <MicOff size={14} />
+                            ) : link === "connecting" ? (
+                              "Connecting…"
+                            ) : link === "failed" ? (
+                              "Can't connect"
+                            ) : (
+                              <i className="gcall-bars" aria-hidden="true">
+                                <b />
+                                <b />
+                                <b />
+                              </i>
+                            )}
+                          </span>
+                        </motion.div>
+                      );
+                    })}
+                  </AnimatePresence>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};

@@ -1,6 +1,4 @@
 import { Navigate, createBrowserRouter } from "react-router-dom";
-import { useEffect } from "react";
-import { useGetChatInboxQuery } from "./modules/chat/api/chatEndPoints";
 import ForgotPassword from "./auth/pages/ForgotPassword";
 import { Login } from "./auth/pages/Login";
 import Register from "./auth/pages/Register";
@@ -43,35 +41,8 @@ import ComplexConfig from "./modules/complex/pages/ComplexConfig";
 import Announcements from "./modules/announcements/pages/announcements";
 import CreateAnnouncement from "./modules/announcements/components/CreateAnnouncements";
 import CombineReportModal from "./modules/reports/components/CombineReportModal";
-import ChatPage from "./modules/chat/pages/ChatPage";
+import ChatStandalone from "./modules/chat/pages/ChatStandalone";
 import DatabaseBackup from "./modules/settings/pages/DatabaseBackup";
-
-// Standalone wrapper — full screen, no AppLayout (no sidebar/header)
-function ChatStandalone() {
-  const { data: inboxRes } = useGetChatInboxQuery();
-
-  useEffect(() => {
-    const inbox = inboxRes?.data || [];
-    const totalUnread = inbox.reduce(
-      (sum: number, c: any) => sum + Number(c.unread_count || 0),
-      0
-    );
-    document.title = totalUnread > 0
-      ? `(${totalUnread}) 🔵 Messenger By DBL`
-      : "Messenger By DBL";
-  }, [inboxRes]);
-
-  // restore title on unmount
-  useEffect(() => {
-    return () => { document.title = "DBL IT Connect"; };
-  }, []);
-
-  return (
-    <div style={{ width: "100vw", height: "100dvh", overflow: "hidden" }}>
-      <ChatPage />
-    </div>
-  );
-}
 
 export const routers = createBrowserRouter([
   { path: "*", element: <NotFound /> },

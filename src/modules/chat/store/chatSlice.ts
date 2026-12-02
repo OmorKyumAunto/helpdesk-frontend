@@ -1,169 +1,178 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
-import type { IMessage } from "../types/chatTypes";
+import { IChatMessage, IParticipant, IReceipt } from "../types/chatTypes";
 
-type State = {
+/* Live chat state: messages of the chats opened in this tab, who is typing, who is online,
+   and how far each member has read (for the ticks under my messages). */
+
+type Pointers = { read: number; delivered: number };
+
+interface ChatState {
+  connected: boolean;
   activeConversationId: number | null;
-  messagesByConv: Record<number, IMessage[]>;
-  onlineMap: Record<string, boolean>;
-  lastSeenMap: Record<string, string | null>;
-  typingByConv: Record<number, boolean>;
-  loadingConvId: number | null;
-};
+  messagesByConv: Record<number, IChatMessage[]>;
+  hasMoreByConv: Record<number, boolean>;
+  /** conversation id -> user id -> { name, until } */
+  typingByConv: Record<number, Record<number, { name: string; until: number }>>;
+  onlineMap: Record<number, boolean>;
+  lastSeenMap: Record<number, string | null>;
+  /** conversation id -> user id -> read/delivered message ids */
+  receiptsByConv: Record<number, Record<number, Pointers>>;
+}
 
-const initialState: State = {
+const initialState: ChatState = {
+  connected: false,
   activeConversationId: null,
   messagesByConv: {},
+  hasMoreByConv: {},
+  typingByConv: {},
   onlineMap: {},
   lastSeenMap: {},
-  typingByConv: {},
-  loadingConvId: null,
+  receiptsByConv: {},
 };
+
+const sortById = (list: IChatMessage[]) =>
+  list.sort((a, b) => {
+    // unconfirmed messages (negative temporary ids) stay at the end in send order
+    if (a.id < 0 && b.id < 0) return b.id - a.id;
+    if (a.id < 0) return 1;
+    if (b.id < 0) return -1;
+    return a.id - b.id;
+  });
 
 const chatSlice = createSlice({
   name: "chat",
   initialState,
   reducers: {
-    setActiveConversationId(state, action: PayloadAction<number | null>) {
-      const nextId = action.payload ? Number(action.payload) : null;
-
-      state.activeConversationId = nextId;
-
-      // reset typing for active conversation
-      if (nextId) state.typingByConv[nextId] = false;
+    setConnected: (s, a: PayloadAction<boolean>) => {
+      s.connected = a.payload;
     },
-    seedMessages: (state, action) => {
-      const { conversationId, messages } = action.payload;
-      const convId = Number(conversationId);
-      state.messagesByConv[convId] = (messages || [])
-        .slice()
-        .sort((a: any, b: any) => Number(a.id) - Number(b.id));
+    setActiveConversation: (s, a: PayloadAction<number | null>) => {
+      s.activeConversationId = a.payload;
     },
-
-    prependMessages: (state, action) => {
-      const { conversationId, messages } = action.payload;
-      const convId = Number(conversationId);
-      if (!state.messagesByConv[convId]) state.messagesByConv[convId] = [];
-
-      // older messages come before current, avoid dup
-      const existingIds = new Set(
-        state.messagesByConv[convId].map((x: any) => Number(x.id)),
+    seedMessages: (s, a: PayloadAction<{ conversationId: number; messages: IChatMessage[]; hasMore: boolean }>) => {
+      const { conversationId, messages, hasMore } = a.payload;
+      const pending = (s.messagesByConv[conversationId] || []).filter(
+        (m) => m.id < 0 && !messages.some((x) => x.client_id && x.client_id === m.client_id)
       );
-      const clean = (messages || []).filter(
-        (x: any) => !existingIds.has(Number(x.id)),
-      );
-
-      state.messagesByConv[convId] = [
-        ...clean,
-        ...state.messagesByConv[convId],
-      ];
-      state.messagesByConv[convId].sort(
-        (a: any, b: any) => Number(a.id) - Number(b.id),
-      );
+      s.messagesByConv[conversationId] = sortById([...messages, ...pending]);
+      s.hasMoreByConv[conversationId] = hasMore;
     },
-    setLoadingConversation(state, action: PayloadAction<number | null>) {
-      state.loadingConvId = action.payload ? Number(action.payload) : null;
+    prependMessages: (s, a: PayloadAction<{ conversationId: number; messages: IChatMessage[]; hasMore: boolean }>) => {
+      const { conversationId, messages, hasMore } = a.payload;
+      const current = s.messagesByConv[conversationId] || [];
+      const known = new Set(current.map((m) => m.id));
+      s.messagesByConv[conversationId] = sortById([...messages.filter((m) => !known.has(m.id)), ...current]);
+      s.hasMoreByConv[conversationId] = hasMore;
     },
-
-    clearConversationMessages(state, action: PayloadAction<number>) {
-      const cid = Number(action.payload);
-      state.messagesByConv[cid] = [];
-    },
-    appendMessage: (state, action) => {
-      const m = action.payload;
-      const convId = Number(m.conversation_id);
-      if (!convId) return;
-
-      if (!state.messagesByConv[convId]) state.messagesByConv[convId] = [];
-
-      // avoid duplicate
-      const exists = state.messagesByConv[convId].some(
-        (x: any) => Number(x.id) === Number(m.id),
+    /** Adds or replaces a message (matched by id, or by client_id for my own unconfirmed ones). */
+    upsertMessage: (s, a: PayloadAction<{ message: IChatMessage; onlyIfLoaded?: boolean }>) => {
+      const { message, onlyIfLoaded } = a.payload;
+      const list = s.messagesByConv[message.conversation_id];
+      if (!list) {
+        if (onlyIfLoaded) return;
+        s.messagesByConv[message.conversation_id] = [message];
+        return;
+      }
+      const i = list.findIndex(
+        (m) => m.id === message.id || (!!message.client_id && m.client_id === message.client_id)
       );
-      if (!exists) state.messagesByConv[convId].push(m);
-
-      // keep sorted by id
-      state.messagesByConv[convId].sort(
-        (a: any, b: any) => Number(a.id) - Number(b.id),
-      );
+      if (i >= 0) list[i] = { ...list[i], ...message, pending: message.pending, failed: message.failed };
+      else list.push(message);
+      sortById(list);
     },
-
-    setOnlineMap(
-      state,
-      action: PayloadAction<{ employee_id: string; online: boolean }[]>,
-    ) {
-      action.payload.forEach((p) => {
-        state.onlineMap[String(p.employee_id)] = !!p.online;
+    markFailed: (s, a: PayloadAction<{ conversationId: number; clientId: string }>) => {
+      const m = (s.messagesByConv[a.payload.conversationId] || []).find((x) => x.client_id === a.payload.clientId);
+      if (m) {
+        m.pending = false;
+        m.failed = true;
+      }
+    },
+    removeLocalMessage: (s, a: PayloadAction<{ conversationId: number; clientId: string }>) => {
+      const list = s.messagesByConv[a.payload.conversationId];
+      if (list) s.messagesByConv[a.payload.conversationId] = list.filter((m) => m.client_id !== a.payload.clientId || m.id > 0);
+    },
+    messageDeleted: (s, a: PayloadAction<{ conversation_id: number; message_id: number }>) => {
+      const m = (s.messagesByConv[a.payload.conversation_id] || []).find((x) => x.id === a.payload.message_id);
+      if (m) {
+        m.deleted = true;
+        m.body = null;
+      }
+    },
+    forgetConversation: (s, a: PayloadAction<number>) => {
+      delete s.messagesByConv[a.payload];
+      delete s.hasMoreByConv[a.payload];
+    },
+    setTyping: (s, a: PayloadAction<{ conversation_id: number; user_id: number; name: string; typing: boolean }>) => {
+      const { conversation_id, user_id, name, typing } = a.payload;
+      const map = (s.typingByConv[conversation_id] ||= {});
+      if (typing) map[user_id] = { name, until: Date.now() + 6000 };
+      else delete map[user_id];
+    },
+    clearTypingFor: (s, a: PayloadAction<{ conversation_id: number; user_id: number }>) => {
+      delete s.typingByConv[a.payload.conversation_id]?.[a.payload.user_id];
+    },
+    setPresence: (s, a: PayloadAction<{ online: number[]; last_seen?: Record<number, string | null> }>) => {
+      a.payload.online.forEach((id) => {
+        s.onlineMap[id] = true;
+      });
+      Object.entries(a.payload.last_seen || {}).forEach(([id, at]) => {
+        s.onlineMap[Number(id)] = false;
+        s.lastSeenMap[Number(id)] = at;
       });
     },
-
-    updateOnline(
-      state,
-      action: PayloadAction<{ employee_id: string; online: boolean }>,
-    ) {
-      state.onlineMap[String(action.payload.employee_id)] =
-        !!action.payload.online;
+    updatePresence: (s, a: PayloadAction<{ user_id: number; online: boolean; last_seen_at?: string | null }>) => {
+      s.onlineMap[a.payload.user_id] = a.payload.online;
+      if (!a.payload.online) s.lastSeenMap[a.payload.user_id] = a.payload.last_seen_at || new Date().toISOString();
     },
-
-    setTyping(
-      state,
-      action: PayloadAction<{ conversation_id: number; typing: boolean }>,
-    ) {
-      state.typingByConv[action.payload.conversation_id] =
-        action.payload.typing;
-    },
-    setLastSeen(state, action) {
-      state.lastSeenMap[String(action.payload.employee_id)] =
-        action.payload.last_seen_at;
-    },
-    // receipts update for message list
-    markDelivered(
-      state,
-      action: PayloadAction<{ message_id: number; delivered_at: string }>,
-    ) {
-      Object.keys(state.messagesByConv).forEach((cid) => {
-        const arr = state.messagesByConv[Number(cid)] || [];
-        const idx = arr.findIndex((m) => m.id === action.payload.message_id);
-        if (idx !== -1) {
-          arr[idx] = { ...arr[idx], delivered_at: action.payload.delivered_at };
-          state.messagesByConv[Number(cid)] = [...arr];
-        }
+    setParticipants: (s, a: PayloadAction<{ conversationId: number; participants: IParticipant[] }>) => {
+      const map: Record<number, Pointers> = { ...(s.receiptsByConv[a.payload.conversationId] || {}) };
+      a.payload.participants.forEach((p) => {
+        const old = map[p.id] || { read: 0, delivered: 0 };
+        map[p.id] = {
+          read: Math.max(old.read, p.last_read_message_id || 0),
+          delivered: Math.max(old.delivered, p.last_delivered_message_id || 0, p.last_read_message_id || 0),
+        };
+        if (p.online !== undefined) s.onlineMap[p.id] = !!p.online;
+        if (p.last_seen_at) s.lastSeenMap[p.id] = p.last_seen_at;
       });
-    },
-
-    markReadUpTo(
-      state,
-      action: PayloadAction<{
-        conversation_id: number;
-        last_read_message_id: number;
-        read_at: string;
-      }>,
-    ) {
-      const cid = action.payload.conversation_id;
-      const arr = state.messagesByConv[cid] || [];
-      const updated = arr.map((m) => {
-        if (m.id <= action.payload.last_read_message_id) {
-          return { ...m, read_at: action.payload.read_at };
-        }
-        return m;
+      // members who left no longer count for ticks
+      const ids = new Set(a.payload.participants.map((p) => p.id));
+      Object.keys(map).forEach((id) => {
+        if (!ids.has(Number(id))) delete map[Number(id)];
       });
-      state.messagesByConv[cid] = updated;
+      s.receiptsByConv[a.payload.conversationId] = map;
     },
+    applyReceipt: (s, a: PayloadAction<IReceipt>) => {
+      const { conversation_id, user_id, last_read_message_id = 0, last_delivered_message_id = 0 } = a.payload;
+      const map = s.receiptsByConv[conversation_id];
+      if (!map) return; // ticks are only drawn for chats this tab has opened
+      const old = map[user_id] || { read: 0, delivered: 0 };
+      map[user_id] = {
+        read: Math.max(old.read, last_read_message_id),
+        delivered: Math.max(old.delivered, last_delivered_message_id, last_read_message_id),
+      };
+    },
+    resetChat: () => initialState,
   },
 });
 
 export const {
-  setActiveConversationId,
+  setConnected,
+  setActiveConversation,
   seedMessages,
   prependMessages,
-  appendMessage,
-  setOnlineMap,
-  updateOnline,
+  upsertMessage,
+  markFailed,
+  removeLocalMessage,
+  messageDeleted,
+  forgetConversation,
   setTyping,
-  setLastSeen,
-  markDelivered,
-  markReadUpTo,
-  setLoadingConversation,
-  clearConversationMessages,
+  clearTypingFor,
+  setPresence,
+  updatePresence,
+  setParticipants,
+  applyReceipt,
+  resetChat,
 } = chatSlice.actions;
 
 export default chatSlice.reducer;

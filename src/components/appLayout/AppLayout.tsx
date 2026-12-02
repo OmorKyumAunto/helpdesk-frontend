@@ -41,7 +41,8 @@ import logo from "../../assets/logo.png";
 import { roleID } from "../../utils/helper";
 import AIAssistantDock from "../../modules/aiassistant/AIAssistantDock";
 // ── CHANGE 1: import chat inbox hook ──────────────────────────────────────────
-import { useGetChatInboxQuery } from "../../modules/chat/api/chatEndPoints";
+import { useGetChatUnreadQuery } from "../../modules/chat/api/chatEndPoints";
+import ChatProviders from "../../modules/chat/ChatProviders";
 
 const { useBreakpoint } = Grid;
 const { Header, Sider, Content } = Layout;
@@ -171,15 +172,9 @@ export const AppLayout = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const employee_id = profile?.data?.employee_id;
-  // const { data: chatInboxRes } = useGetChatInboxQuery(undefined, {
-  //   pollingInterval: 5000,
-  //   refetchOnFocus: true,
-  //   refetchOnReconnect: true,
-  // });
-  // const totalUnread = (chatInboxRes?.data || []).reduce(
-  //   (sum: number, c: any) => sum + Number(c.unread_count || 0),
-  //   0,
-  // );
+  // chats with unread messages, kept live by the chat socket (modules/chat/ChatProviders)
+  const { data: chatUnread } = useGetChatUnreadQuery();
+  const totalUnread = chatUnread?.data?.unread_conversations || 0;
 
   // Routes this user may open by URL — derived from the same role logic that
   // builds the menu, so direct navigation can't bypass the sidebar.
@@ -428,6 +423,7 @@ export const AppLayout = () => {
   }
 
   return (
+    <ChatProviders>
     <Layout style={{ minHeight: "var(--app-vh, 100vh)", background: "#f8fafc" }}>
       {/* Sidebar for Desktop */}
       {!gridBreak.xs && (
@@ -776,10 +772,10 @@ export const AppLayout = () => {
                   </Link>
                 ))}
 
-              {/* <Tooltip
+              <Tooltip
                 title={
                   totalUnread > 0
-                    ? `${totalUnread} unread message${totalUnread > 1 ? "s" : ""}`
+                    ? `${totalUnread} chat${totalUnread > 1 ? "s" : ""} with unread messages`
                     : "Open Messenger"
                 }
               >
@@ -831,7 +827,7 @@ export const AppLayout = () => {
                     </span>
                   )}
                 </button>
-              </Tooltip> */}
+              </Tooltip>
             </Space>
 
             <Space size={4} align="center">
@@ -1028,5 +1024,6 @@ export const AppLayout = () => {
 
       {!isLoading && isValidUser && <AIAssistantDock />}
     </Layout>
+    </ChatProviders>
   );
 };

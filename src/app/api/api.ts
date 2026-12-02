@@ -37,6 +37,8 @@ export const api = createApi({
   }),
   tagTypes: [
     "chat_inbox",
+    "chat_conversation",
+    "chat_unread",
     "chat_messages",
     "slaConfig",
     "User",
