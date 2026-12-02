@@ -13,6 +13,7 @@ type Props = {
   mine: boolean;
   isGroup: boolean;
   first: boolean; // starts a run of messages from the same person
+  last: boolean; // ends that run (the time goes under it)
   tick: Tick;
   onDelete: (m: IChatMessage) => void;
   onRetry: (m: IChatMessage) => void;
@@ -43,7 +44,7 @@ const TickIcon: React.FC<{ tick: Tick }> = ({ tick }) => {
   return null;
 };
 
-const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, tick, onDelete, onRetry, onCallBack }) => {
+const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, onDelete, onRetry, onCallBack }) => {
   if (m.kind === "system") {
     return (
       <div className="hdchat-system" role="note">
@@ -94,34 +95,41 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, tick, onDelet
   };
 
   return (
-    <div className={`hdchat-row ${mine ? "is-mine" : "is-theirs"}${first ? " is-first" : ""}`}>
-      {isGroup && !mine && (
-        <span className="hdchat-row-avatar">{first ? <ChatAvatar name={m.sender_name} userId={m.sender_id} size={30} /> : null}</span>
-      )}
-      <div className={`hdchat-bubble${m.deleted ? " is-deleted" : ""}${m.failed ? " is-failed" : ""}`}>
-        {isGroup && !mine && first && <div className="hdchat-sender">{m.sender_name}</div>}
-        <div className="hdchat-text">
-          {m.deleted ? <em>{mine ? "You deleted this message" : "This message was deleted"}</em> : <Linkified text={m.body || ""} />}
-          <span className="hdchat-meta" aria-hidden="true">
-            {timeOf(m.created_at)}
-            {mine && !m.deleted && <TickIcon tick={tick} />}
-          </span>
+    <div className={`hdchat-row ${mine ? "is-mine" : "is-theirs"}${first ? " is-first" : ""}${last ? " is-last" : ""}`}>
+      <div className="hdchat-stack">
+        <div className={`hdchat-bubble${m.deleted ? " is-deleted" : ""}${m.failed ? " is-failed" : ""}`}>
+          {!mine && first && (
+            <span className="hdchat-bubble-avatar">
+              <ChatAvatar name={m.sender_name} userId={m.sender_id} size={30} />
+            </span>
+          )}
+          {isGroup && !mine && first && <div className="hdchat-sender">{m.sender_name}</div>}
+          <div className="hdchat-text">
+            {m.deleted ? <em>{mine ? "You deleted this message" : "This message was deleted"}</em> : <Linkified text={m.body || ""} />}
+          </div>
+          {!m.deleted && !m.pending && !m.failed && (
+            <Dropdown menu={menu} trigger={["click"]} placement={mine ? "bottomRight" : "bottomLeft"}>
+              <button type="button" className="hdchat-bubble-menu" aria-label="Message options">
+                <MoreVertical size={14} />
+              </button>
+            </Dropdown>
+          )}
         </div>
-        {!m.deleted && !m.pending && !m.failed && (
-          <Dropdown menu={menu} trigger={["click"]} placement={mine ? "bottomRight" : "bottomLeft"}>
-            <button type="button" className="hdchat-bubble-menu" aria-label="Message options">
-              <MoreVertical size={14} />
+        {m.failed ? (
+          <Tooltip title="Send again">
+            <button type="button" className="hdchat-retry" onClick={() => onRetry(m)}>
+              <RotateCcw size={13} /> Not sent · tap to retry
             </button>
-          </Dropdown>
+          </Tooltip>
+        ) : (
+          (last || m.pending) && (
+            <span className="hdchat-meta">
+              {timeOf(m.created_at)}
+              {mine && !m.deleted && <TickIcon tick={tick} />}
+            </span>
+          )
         )}
       </div>
-      {m.failed && (
-        <Tooltip title="Send again">
-          <button type="button" className="hdchat-retry" onClick={() => onRetry(m)}>
-            <RotateCcw size={13} /> Not sent
-          </button>
-        </Tooltip>
-      )}
     </div>
   );
 };

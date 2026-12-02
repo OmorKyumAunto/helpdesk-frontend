@@ -32,7 +32,10 @@ type Props = {
 export default function ChatPage({ embedded = false, openConversation = null, onClose }: Props) {
   const dispatch = useAppDispatch();
   const [params, setParams] = useSearchParams();
-  const [localActive, setLocalActive] = useState<number | null>(null);
+  const urlActive = Number(params.get("c")) || null;
+  // The open chat switches at once (the URL, when used, follows). Waiting for the URL left the
+  // previous chat on screen for a moment, so a first message could land in the wrong chat.
+  const [activeId, setActiveId] = useState<number | null>(embedded ? null : urlActive);
   const { data: meRes } = useGetChatMeQuery();
   const myId = meRes?.data?.id ?? null;
   const connected = useAppSelector((s) => s.chat.connected);
@@ -45,10 +48,13 @@ export default function ChatPage({ embedded = false, openConversation = null, on
   const call = useCall();
   const groupCall = useGroupCall();
 
-  const activeId = embedded ? localActive : Number(params.get("c")) || null;
+  // the browser's back/forward buttons (full-screen tab only)
+  useEffect(() => {
+    if (!embedded) setActiveId(urlActive);
+  }, [embedded, urlActive]);
 
   useEffect(() => {
-    if (embedded && openConversation) setLocalActive(openConversation.id);
+    if (embedded && openConversation) setActiveId(openConversation.id);
   }, [embedded, openConversation]);
   const { data: activeRes } = useGetChatConversationQuery(activeId as number, { skip: !activeId });
 
@@ -61,10 +67,8 @@ export default function ChatPage({ embedded = false, openConversation = null, on
 
   const open = (id: number | null) => {
     setInfoOpen(false);
-    if (embedded) {
-      setLocalActive(id);
-      return;
-    }
+    setActiveId(id);
+    if (embedded) return;
     const next = new URLSearchParams(params);
     if (id) next.set("c", String(id));
     else next.delete("c");
@@ -99,55 +103,50 @@ export default function ChatPage({ embedded = false, openConversation = null, on
     <div className="hdchat-host">
     <div className={`hdchat${activeId ? " has-active" : ""}${embedded ? " is-embedded" : ""}`}>
       <aside className="hdchat-side" aria-label="Chats">
-        <div className="hdchat-side-head">
+        <label className="hdchat-search">
+          <Search size={18} aria-hidden="true" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" aria-label="Search chats" />
+        </label>
+        <div className="hdchat-side-card">
           <div className="hdchat-side-title">
-            {archived ? (
-              <button type="button" className="hdchat-icon-btn" onClick={() => setArchived(false)} aria-label="Back to chats">
-                <ArrowLeft size={19} />
+            {archived && (
+              <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => setArchived(false)} aria-label="Back to chats">
+                <ArrowLeft size={18} />
               </button>
-            ) : (
-              <span className="hdchat-logo" aria-hidden="true">
-                <MessagesSquare size={18} />
-              </span>
             )}
             <h1>{archived ? "Archived" : "Messages"}</h1>
             <div className="hdchat-side-actions">
               <Tooltip title="New chat">
-                <button type="button" className="hdchat-icon-btn" onClick={() => setModal("direct")} aria-label="New chat">
-                  <MessageCirclePlus size={19} />
+                <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => setModal("direct")} aria-label="New chat">
+                  <MessageCirclePlus size={18} />
                 </button>
               </Tooltip>
               <Tooltip title="New group">
-                <button type="button" className="hdchat-icon-btn" onClick={() => setModal("group")} aria-label="New group">
-                  <Users size={19} />
+                <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => setModal("group")} aria-label="New group">
+                  <Users size={18} />
                 </button>
               </Tooltip>
               {!archived && (
                 <Tooltip title="Archived chats">
-                  <button type="button" className="hdchat-icon-btn" onClick={() => setArchived(true)} aria-label="Archived chats">
-                    <Archive size={18} />
+                  <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => setArchived(true)} aria-label="Archived chats">
+                    <Archive size={17} />
                   </button>
                 </Tooltip>
               )}
               {onClose && (
                 <Tooltip title="Close">
-                  <button type="button" className="hdchat-icon-btn" onClick={onClose} aria-label="Close messages">
-                    <X size={19} />
+                  <button type="button" className="hdchat-icon-btn hdchat-round" onClick={onClose} aria-label="Close messages">
+                    <X size={18} />
                   </button>
                 </Tooltip>
               )}
             </div>
           </div>
-          <label className="hdchat-search">
-            <Search size={15} aria-hidden="true" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search chats" aria-label="Search chats" />
-          </label>
           {!connected && (
             <div className="hdchat-offline" role="status">
               <WifiOff size={14} /> Connecting… messages will send when you're back online.
             </div>
           )}
-        </div>
         <ConversationList
           conversations={conversations}
           loading={isFetching}
@@ -162,6 +161,7 @@ export default function ChatPage({ embedded = false, openConversation = null, on
           }}
           search={search}
         />
+        </div>
       </aside>
 
       <main className="hdchat-main">

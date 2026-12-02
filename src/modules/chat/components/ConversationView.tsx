@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Spin, Tooltip, message as toast } from "antd";
-import { ArrowDown, ArrowLeft, Info, Phone, PhoneCall, SendHorizontal } from "lucide-react";
+import { ArrowDown, ArrowLeft, Info, Phone, PhoneCall, Send } from "lucide-react";
 import { socket } from "../../../hooks/socket";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
 import {
@@ -323,11 +323,11 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
   return (
     <section className="hdchat-conv" aria-label={conv ? `Chat with ${conv.title}` : "Chat"}>
       <header className="hdchat-conv-head">
-        <button type="button" className="hdchat-icon-btn hdchat-back" onClick={onBack} aria-label="Back to chats">
+        <button type="button" className="hdchat-icon-btn hdchat-round hdchat-back" onClick={onBack} aria-label="Back to chats">
           <ArrowLeft size={19} />
         </button>
         <button type="button" className="hdchat-conv-who" onClick={onOpenInfo} aria-label="Chat details">
-          <ChatAvatar name={conv?.title} group={isGroup} userId={otherId} size={42} />
+          <ChatAvatar name={conv?.title} group={isGroup} userId={otherId} size={46} />
           <span className="hdchat-conv-text">
             <span className="hdchat-conv-title">{conv?.title || " "}</span>
             <span className={`hdchat-conv-sub${typingNames.length ? " is-typing" : ""}${!isGroup && otherId && onlineMap[otherId] ? " is-online" : ""}`}>
@@ -346,13 +346,13 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
             </Button>
           ) : (
             <Tooltip title={busy ? "You're already in a call" : isGroup ? "Group voice call" : "Voice call"}>
-              <button type="button" className="hdchat-icon-btn" onClick={startCall} disabled={!conv || !!busy || !conv.is_member} aria-label="Voice call">
+              <button type="button" className="hdchat-icon-btn hdchat-round" onClick={startCall} disabled={!conv || !!busy || !conv.is_member} aria-label="Voice call">
                 <Phone size={19} />
               </button>
             </Tooltip>
           )}
           <Tooltip title={isGroup ? "Group info" : "Contact info"}>
-            <button type="button" className="hdchat-icon-btn" onClick={onOpenInfo} aria-label="Chat details">
+            <button type="button" className="hdchat-icon-btn hdchat-round" onClick={onOpenInfo} aria-label="Chat details">
               <Info size={19} />
             </button>
           </Tooltip>
@@ -383,7 +383,9 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
           ) : (
             messages.map((m, i) => {
               const prev = messages[i - 1];
+              const next = messages[i + 1];
               const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
+              const nextNewDay = !next || new Date(next.created_at).toDateString() !== new Date(m.created_at).toDateString();
               const mine = m.sender_id === myId;
               return (
                 <React.Fragment key={m.client_id && m.id < 0 ? m.client_id : m.id}>
@@ -397,6 +399,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
                     mine={mine}
                     isGroup={!!isGroup}
                     first={newDay || startsGroup(prev, m)}
+                    last={nextNewDay || !next || startsGroup(m, next)}
                     tick={mine ? tickFor(m) : "sent"}
                     onDelete={remove}
                     onRetry={retry}
@@ -436,14 +439,16 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
               e.preventDefault();
               send();
             }}
-            placeholder={connected ? "Type a message" : "Type a message (reconnecting…)"}
+            placeholder={connected ? "Write a message" : "Write a message (reconnecting…)"}
             autoSize={{ minRows: 1, maxRows: 6 }}
+            // desktop: typing goes straight into the chat that just opened (no keyboard pop-up on phones)
+            autoFocus={typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches}
             maxLength={4000}
             aria-label="Message"
             className="hdchat-input"
           />
           <button type="button" className="hdchat-send" onClick={send} disabled={!draft.trim()} aria-label="Send">
-            <SendHorizontal size={19} />
+            <Send size={20} strokeWidth={1.8} />
           </button>
         </div>
       )}

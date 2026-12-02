@@ -4,7 +4,6 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   UserOutlined,
-  MessageOutlined,
 } from "@ant-design/icons";
 import { BiSolidFilePdf } from "react-icons/bi";
 import { PiYoutubeLogoFill } from "react-icons/pi";
@@ -41,9 +40,7 @@ import logo from "../../assets/logo.png";
 import { roleID } from "../../utils/helper";
 import AIAssistantDock from "../../modules/aiassistant/AIAssistantDock";
 // ── CHANGE 1: import chat inbox hook ──────────────────────────────────────────
-import { useGetChatUnreadQuery } from "../../modules/chat/api/chatEndPoints";
 import ChatProviders from "../../modules/chat/ChatProviders";
-import { openChatPanel } from "../../modules/chat/ChatPanel";
 
 const { useBreakpoint } = Grid;
 const { Header, Sider, Content } = Layout;
@@ -173,9 +170,6 @@ export const AppLayout = () => {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const employee_id = profile?.data?.employee_id;
-  // chats with unread messages, kept live by the chat socket (modules/chat/ChatProviders)
-  const { data: chatUnread } = useGetChatUnreadQuery();
-  const totalUnread = chatUnread?.data?.unread_conversations || 0;
 
   // Routes this user may open by URL — derived from the same role logic that
   // builds the menu, so direct navigation can't bypass the sidebar.
@@ -358,8 +352,6 @@ export const AppLayout = () => {
     }
   }, [gridBreak.xs]);
 
-  // opens the messenger window beside the AI Assistant (no new tab)
-  const openMessenger = () => openChatPanel();
 
   const userMenuContent = (
     <div style={{ minWidth: "180px" }}>
@@ -772,62 +764,6 @@ export const AppLayout = () => {
                   </Link>
                 ))}
 
-              <Tooltip
-                title={
-                  totalUnread > 0
-                    ? `${totalUnread} chat${totalUnread > 1 ? "s" : ""} with unread messages`
-                    : "Open Messenger"
-                }
-              >
-                <button
-                  onClick={openMessenger}
-                  style={professionalStyles.messengerButton}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.transform = "translateY(-1px)";
-                    e.currentTarget.style.boxShadow =
-                      "0 6px 18px rgba(79, 70, 229, 0.38)";
-                    e.currentTarget.style.opacity = "0.92";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.transform = "translateY(0)";
-                    e.currentTarget.style.boxShadow =
-                      "0 4px 12px rgba(79, 70, 229, 0.28)";
-                    e.currentTarget.style.opacity = "1";
-                  }}
-                >
-                  <MessageOutlined style={{ fontSize: 14 }} />
-                  <span style={{ display: gridBreak.xs ? "none" : "inline" }}>
-                    Messenger
-                  </span>
-
-                  {totalUnread > 0 && (
-                    <span
-                      style={{
-                        position: "absolute",
-                        top: -6,
-                        right: -6,
-                        minWidth: 17,
-                        height: 17,
-                        borderRadius: "99px",
-                        background: "#ef4444",
-                        color: "#fff",
-                        fontSize: 9,
-                        fontWeight: 700,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        padding: "0 3px",
-                        border: "2px solid #fff",
-                        boxShadow: "0 2px 6px rgba(239,68,68,.5)",
-                        lineHeight: 1,
-                        animation: "unreadPulse 2s ease-in-out infinite",
-                      }}
-                    >
-                      {totalUnread > 99 ? "99+" : totalUnread}
-                    </span>
-                  )}
-                </button>
-              </Tooltip>
             </Space>
 
             <Space size={4} align="center">
