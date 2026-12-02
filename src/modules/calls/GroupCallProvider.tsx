@@ -287,7 +287,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const peer = peerFor(member.id);
     if (!peer) return;
     peer.offerer = true;
-    const video = addVideoChannel(peer.pc);
+    const video = addVideoChannel(peer.pc, localRef.current);
     if (cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
     preferVoiceCodecs(peer.pc);
     const offer = await peer.pc.createOffer();
@@ -490,7 +490,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const peer = peerFor(from);
           if (!peer) return;
           await peer.pc.setRemoteDescription(data.sdp);
-          const video = adoptVideoChannel(peer.pc);
+          const video = adoptVideoChannel(peer.pc, localRef.current);
           if (video && cameraRef.current && video.sender.track !== cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
           await flush(peer);
           preferVoiceCodecs(peer.pc);

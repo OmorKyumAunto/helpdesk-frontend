@@ -281,14 +281,23 @@ export const getCamera = async (group = false, facingMode: "user" | "environment
 export const videoTransceiver = (pc: RTCPeerConnection) =>
   pc.getTransceivers().find((t) => t.receiver.track?.kind === "video" && t.currentDirection !== "stopped") || null;
 
-/** Offering side: adds the video channel before the offer. */
-export const addVideoChannel = (pc: RTCPeerConnection) =>
-  videoTransceiver(pc) || pc.addTransceiver("video", { direction: "sendrecv" });
+/** Offering side: adds the video channel before the offer, tied to the audio's stream so the other
+    side (browser or phone) receives one stream with both tracks. */
+export const addVideoChannel = (pc: RTCPeerConnection, stream?: MediaStream | null) =>
+  videoTransceiver(pc) || pc.addTransceiver("video", { direction: "sendrecv", streams: stream ? [stream] : [] });
 
-/** Answering side, after applying the offer: makes the offered video channel two-way. */
-export const adoptVideoChannel = (pc: RTCPeerConnection) => {
+/** Answering side, after applying the offer: makes the offered video channel two-way (same stream as the audio). */
+export const adoptVideoChannel = (pc: RTCPeerConnection, stream?: MediaStream | null) => {
   const t = videoTransceiver(pc);
   if (t && t.direction !== "sendrecv") t.direction = "sendrecv";
+  const sender = t?.sender as (RTCRtpSender & { setStreams?: (...s: MediaStream[]) => void }) | undefined;
+  if (sender?.setStreams && stream) {
+    try {
+      sender.setStreams(stream);
+    } catch {
+      // older browsers: the other side still gets the track
+    }
+  }
   return t;
 };
 

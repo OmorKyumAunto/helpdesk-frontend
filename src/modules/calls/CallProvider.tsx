@@ -246,7 +246,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     pc.oniceconnectionstatechange = onState;
     stream.getAudioTracks().forEach((track) => pc.addTrack(track, stream));
     if (role === "caller") {
-      const video = addVideoChannel(pc);
+      const video = addVideoChannel(pc, stream);
       if (cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
     }
     pcRef.current = pc;
@@ -523,7 +523,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         if (data.type === "offer" && data.sdp) {
           await pc.setRemoteDescription(data.sdp);
-          const video = adoptVideoChannel(pc);
+          const video = adoptVideoChannel(pc, localRef.current);
           if (video && cameraRef.current && video.sender.track !== cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
           await flushIce();
           preferVoiceCodecs(pc);
