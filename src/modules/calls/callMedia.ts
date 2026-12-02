@@ -258,3 +258,51 @@ export const createLevelMeter = () => {
     },
   };
 };
+
+/* ── Video ──
+   Every call carries a video channel from the start (the offering side adds it, the answering side
+   adopts it), so turning the camera on later needs no renegotiation: the camera track is simply put
+   on the channel. Quality: 1:1 calls send up to 720p30 at ~2.5 Mbps; group calls (everyone sends to
+   everyone) send 360p24 at ~0.8 Mbps to each person. The browser lowers both on weak networks. */
+
+const VIDEO_1TO1: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+const VIDEO_GROUP: MediaTrackConstraints = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 24 } };
+
+/** The camera for a call (front camera on phones). Stop the track when the camera goes off. */
+export const getCamera = async (group = false, facingMode: "user" | "environment" = "user"): Promise<MediaStreamTrack> => {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { ...(group ? VIDEO_GROUP : VIDEO_1TO1), facingMode }, audio: false });
+  const track = stream.getVideoTracks()[0];
+  if (!track) throw new Error("no camera");
+  track.contentHint = "motion";
+  return track;
+};
+
+/** The video channel of a connection, if it has one. */
+export const videoTransceiver = (pc: RTCPeerConnection) =>
+  pc.getTransceivers().find((t) => t.receiver.track?.kind === "video" && t.currentDirection !== "stopped") || null;
+
+/** Offering side: adds the video channel before the offer. */
+export const addVideoChannel = (pc: RTCPeerConnection) =>
+  videoTransceiver(pc) || pc.addTransceiver("video", { direction: "sendrecv" });
+
+/** Answering side, after applying the offer: makes the offered video channel two-way. */
+export const adoptVideoChannel = (pc: RTCPeerConnection) => {
+  const t = videoTransceiver(pc);
+  if (t && t.direction !== "sendrecv") t.direction = "sendrecv";
+  return t;
+};
+
+/** Caps the outgoing video bitrate and frame rate (only after the connection has negotiated). */
+export const tuneVideoSender = async (sender: RTCRtpSender | undefined | null, group = false) => {
+  if (!sender || !sender.track) return;
+  try {
+    const p = sender.getParameters();
+    if (!p.encodings || !p.encodings.length) return;
+    p.encodings[0].maxBitrate = group ? 800_000 : 2_500_000;
+    p.encodings[0].maxFramerate = group ? 24 : 30;
+    (p as unknown as { degradationPreference?: string }).degradationPreference = "balanced";
+    await sender.setParameters(p);
+  } catch {
+    // the browser's own limits apply
+  }
+};

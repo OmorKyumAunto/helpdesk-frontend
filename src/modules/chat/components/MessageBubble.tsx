@@ -1,7 +1,7 @@
 import React from "react";
 import { Dropdown, Tooltip, message as toast } from "antd";
 import type { MenuProps } from "antd";
-import { Check, CheckCheck, Clock3, MoreVertical, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, Users } from "lucide-react";
+import { Check, CheckCheck, Clock3, MoreVertical, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, Users, Video } from "lucide-react";
 import { ICallMeta, IChatMessage } from "../types/chatTypes";
 import { callLabel, durationText, timeOf } from "../utils/format";
 import ChatAvatar from "./ChatAvatar";
@@ -56,7 +56,7 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, o
   if (m.kind === "call" && m.meta) {
     const meta = m.meta as ICallMeta;
     const missed = meta.outcome !== "completed";
-    const Icon = meta.call_type === "group" ? Users : missed && !mine ? PhoneMissed : mine ? PhoneOutgoing : PhoneIncoming;
+    const Icon = meta.call_type === "group" ? Users : meta.media === "video" ? Video : missed && !mine ? PhoneMissed : mine ? PhoneOutgoing : PhoneIncoming;
     return (
       <div className={`hdchat-row ${mine ? "is-mine" : "is-theirs"}`}>
         <div className={`hdchat-call ${missed ? "is-missed" : ""}`}>

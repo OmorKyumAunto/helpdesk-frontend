@@ -61,6 +61,12 @@ const ChatPanel: React.FC = () => {
     };
   }, []);
 
+  // lets the page step aside on small screens while the messenger is open (see chatPanel.css)
+  useEffect(() => {
+    document.body.classList.toggle("hdchat-panel-open", open);
+    return () => document.body.classList.remove("hdchat-panel-open");
+  }, [open]);
+
   // Esc closes the window (but not while one of its dialogs is open)
   useEffect(() => {
     if (!open) return;

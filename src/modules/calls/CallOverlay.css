@@ -305,3 +305,91 @@
   transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.2s, background-color 0.2s;
 }
 .cv-callbtn.ant-btn:not(:disabled):hover { transform: scale(1.08) rotate(-12deg); border-color: #b9dccb !important; background: #eef7f2 !important; color: #2f7a5f !important; }
+
+/* ── Video call stage: a floating window (top right) that can go full screen ── */
+.vstage {
+  position: fixed;
+  top: 72px;
+  right: 24px;
+  z-index: 1300;
+  width: min(720px, calc(100vw - 48px));
+  aspect-ratio: 16 / 10;
+  border-radius: 26px;
+  overflow: hidden;
+  background: radial-gradient(120% 120% at 30% 20%, #1f2f35 0%, #0f1a1e 60%, #0a1114 100%);
+  box-shadow: 0 30px 80px rgba(10, 17, 20, 0.45), 0 4px 14px rgba(10, 17, 20, 0.25);
+  color: #fff;
+  font-family: var(--font-text, inherit);
+}
+.vstage.is-full {
+  top: 0; right: 0; left: 0; bottom: 0;
+  width: 100%; height: var(--app-vh, 100vh);
+  aspect-ratio: auto; border-radius: 0;
+}
+.vstage-remote {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; background: #0a1114;
+}
+.vstage.is-full .vstage-remote { object-fit: contain; }
+.vstage-placeholder {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  color: rgba(255, 255, 255, 0.7); font-size: 13px;
+}
+.vstage-top {
+  position: absolute; top: 0; left: 0; right: 0;
+  padding: 16px 20px 28px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.45), transparent);
+  pointer-events: none;
+}
+.vstage-name { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4); }
+.vstage-status { font-size: 12.5px; color: rgba(255, 255, 255, 0.75); }
+.vstage-status.is-live::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: #4ade80; margin-right: 6px; vertical-align: 1px;
+}
+.vstage-local {
+  position: absolute; right: 14px; bottom: 84px;
+  width: 26%; max-width: 220px; aspect-ratio: 4 / 3;
+  object-fit: cover; border-radius: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  background: #111;
+}
+.vstage-local.is-mirror, .gstage-tile video.is-mirror { transform: scaleX(-1); }
+.vstage-controls {
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+  display: flex; gap: 10px; padding: 8px;
+  border-radius: 999px; background: rgba(15, 20, 23, 0.42);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.vstage-btn {
+  width: 52px; height: 52px; border-radius: 18px; border: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.16); color: #fff; cursor: pointer;
+  transition: background 0.15s, transform 0.15s;
+}
+.vstage-btn:hover { background: rgba(255, 255, 255, 0.26); }
+.vstage-btn:active { transform: scale(0.94); }
+.vstage-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.vstage-btn.is-on { background: #fff; color: #0f1a1e; }
+.vstage-btn.is-hangup { background: #ef4444; }
+.vstage-btn.is-hangup:hover { background: #dc2626; }
+
+@media (max-width: 640px), (max-height: 600px) {
+  .vstage { top: 0; right: 0; left: 0; bottom: 0; width: 100%; height: var(--app-vh, 100vh); aspect-ratio: auto; border-radius: 0; }
+  .vstage-remote { object-fit: cover; }
+  .vstage-local { width: 32%; bottom: 96px; }
+}
+
+/* group video: a grid of tiles */
+.gstage { width: min(880px, calc(100vw - 48px)); aspect-ratio: 16 / 11; }
+/* tiles share the space in equal rows, so they never overlap; an odd last tile spans the row */
+.gstage-grid { position: absolute; inset: 0; padding: 62px 12px 84px; display: grid; gap: 10px; grid-auto-rows: 1fr; }
+.gstage-grid.is-odd > .gstage-tile:last-child { grid-column: 1 / -1; }
+.gstage-tile { position: relative; overflow: hidden; border-radius: 20px; min-height: 0; background: #1b2a30; box-shadow: inset 0 0 0 2px transparent; transition: box-shadow 0.2s; }
+.gstage-tile.is-speaking { box-shadow: inset 0 0 0 3px #4ade80; }
+.gstage-tile.is-failed { opacity: 0.6; }
+.gstage-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.gstage-avatar { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.gstage-label { position: absolute; left: 10px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: rgba(10, 17, 20, 0.55); font-size: 12px; color: #fff; }

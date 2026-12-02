@@ -49,17 +49,18 @@ export const durationText = (sec?: number) => {
 /** "Voice call", "Missed voice call", ... from the call details, from my point of view. */
 export const callLabel = (meta: ICallMeta, mine: boolean) => {
   const group = meta.call_type === "group";
+  const kind = meta.media === "video" ? "video" : "voice";
   switch (meta.outcome) {
     case "completed":
-      return group ? "Group voice call" : mine ? "Outgoing voice call" : "Incoming voice call";
+      return group ? `Group ${kind} call` : mine ? `Outgoing ${kind} call` : `Incoming ${kind} call`;
     case "missed":
-      return group ? "Missed group call" : mine ? "No answer" : "Missed voice call";
+      return group ? "Missed group call" : mine ? "No answer" : `Missed ${kind} call`;
     case "declined":
       return mine ? "Call declined" : "You declined";
     case "failed":
       return "Call couldn't connect";
     default:
-      return "Voice call";
+      return kind === "video" ? "Video call" : "Voice call";
   }
 };
 

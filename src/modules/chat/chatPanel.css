@@ -100,8 +100,10 @@
 }
 .hdchat-preview-close:hover { background: #f1f2f6; color: #121826; }
 
-/* phones: the chat takes the whole screen, the button stays in the corner */
-@media (max-width: 640px) {
+/* Small or short screens (a phone, a small browser window, a high display scale): the messenger
+   takes the whole window, and the button and the AI Assistant step aside while it's open
+   (it closes with the ✕ in its chat list). */
+@media (max-width: 760px), (max-height: 640px) {
   .hdchat-panel {
     inset: 0;
     width: 100%;
@@ -109,8 +111,12 @@
     border-radius: 0;
     border: 0;
   }
-  .hdchat-launcher { right: 16px; bottom: 18px; width: 54px; height: 54px; }
   .hdchat-launcher.is-open { display: none; }
+  body.hdchat-panel-open .dbl-dock,
+  body.hdchat-panel-open .dbl-min-pill { display: none !important; }
+}
+@media (max-width: 640px) {
+  .hdchat-launcher { right: 16px; bottom: 18px; width: 54px; height: 54px; }
   .hdchat-preview { right: 16px; bottom: 84px; max-width: calc(100vw - 32px); }
 }
 

@@ -14,6 +14,7 @@ export interface IChatPerson {
 export interface ICallMeta {
   call_id: string;
   call_type: "direct" | "group";
+  media?: "audio" | "video";
   outcome: "completed" | "missed" | "declined" | "failed";
   duration_sec: number;
   people: number | null;

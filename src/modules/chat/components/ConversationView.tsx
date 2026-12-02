@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Spin, Tooltip, message as toast } from "antd";
-import { ArrowDown, ArrowLeft, Info, Phone, PhoneCall, Send } from "lucide-react";
+import { ArrowDown, ArrowLeft, Info, Phone, PhoneCall, Send, Video } from "lucide-react";
 import { socket } from "../../../hooks/socket";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
 import {
@@ -291,14 +291,14 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
   const busy =
     (call && call.state.phase !== "idle" && call.state.phase !== "ended") || inGroupCall(groupCall?.state);
 
-  const startCall = () => {
+  const startCall = (media: "audio" | "video" = "audio") => {
     if (!conv || busy) return;
     if (!conv.is_member) return;
     if (isGroup) {
       if (liveRoom) groupCall?.join(liveRoom.call_id);
-      else groupCall?.startGroupCall({ conversationId, title: conv.title });
+      else groupCall?.startGroupCall({ conversationId, title: conv.title, media });
     } else {
-      call?.startCall({ conversationId, peerName: conv.title });
+      call?.startCall({ conversationId, peerName: conv.title, media });
     }
   };
 
@@ -341,15 +341,22 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
               <PhoneCall size={14} /> In call
             </span>
           ) : isGroup && liveRoom && conv?.is_member ? (
-            <Button type="primary" className="hdchat-join" icon={<PhoneCall size={15} />} onClick={startCall} disabled={!!busy}>
+            <Button type="primary" className="hdchat-join" icon={<PhoneCall size={15} />} onClick={() => startCall()} disabled={!!busy}>
               Join call · {liveRoom.members.length}
             </Button>
           ) : (
-            <Tooltip title={busy ? "You're already in a call" : isGroup ? "Group voice call" : "Voice call"}>
-              <button type="button" className="hdchat-icon-btn hdchat-round" onClick={startCall} disabled={!conv || !!busy || !conv.is_member} aria-label="Voice call">
-                <Phone size={19} />
-              </button>
-            </Tooltip>
+            <>
+              <Tooltip title={busy ? "You're already in a call" : isGroup ? "Group video call" : "Video call"}>
+                <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => startCall("video")} disabled={!conv || !!busy || !conv.is_member} aria-label="Video call">
+                  <Video size={20} />
+                </button>
+              </Tooltip>
+              <Tooltip title={busy ? "You're already in a call" : isGroup ? "Group voice call" : "Voice call"}>
+                <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => startCall("audio")} disabled={!conv || !!busy || !conv.is_member} aria-label="Voice call">
+                  <Phone size={19} />
+                </button>
+              </Tooltip>
+            </>
           )}
           <Tooltip title={isGroup ? "Group info" : "Contact info"}>
             <button type="button" className="hdchat-icon-btn hdchat-round" onClick={onOpenInfo} aria-label="Chat details">
@@ -403,7 +410,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
                     tick={mine ? tickFor(m) : "sent"}
                     onDelete={remove}
                     onRetry={retry}
-                    onCallBack={m.kind === "call" && conv?.is_member && !busy ? startCall : undefined}
+                    onCallBack={m.kind === "call" && conv?.is_member && !busy ? () => startCall((m.meta as { media?: "audio" | "video" } | null)?.media === "video" ? "video" : "audio") : undefined}
                   />
                 </React.Fragment>
               );

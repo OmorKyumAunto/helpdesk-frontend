@@ -1,21 +1,40 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Mic, MicOff, Phone } from "lucide-react";
+import { Maximize2, Mic, MicOff, Minimize2, Phone, Video, VideoOff } from "lucide-react";
 import HangUpIcon from "./HangUpIcon";
 import { socket } from "../../hooks/socket";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { playEndTone, playRingback, playRingtone, stopTones } from "./callTones";
-import { connectionReport, fmtClock, getIceServers, getMicrophone, preferVoiceCodecs, releaseMicrophone, steadyPlayout, tuneOpus } from "./callMedia";
+import {
+  addVideoChannel,
+  adoptVideoChannel,
+  connectionReport,
+  fmtClock,
+  getCamera,
+  getIceServers,
+  getMicrophone,
+  preferVoiceCodecs,
+  releaseMicrophone,
+  steadyPlayout,
+  tuneOpus,
+  tuneVideoSender,
+  videoTransceiver,
+} from "./callMedia";
 import { GroupCallProvider } from "./GroupCallProvider";
 import "./CallOverlay.css";
 
-/* One-to-one voice calls (WebRTC), ported from Amar Kotha. The audio goes directly between the two
-   devices; the server (Backend/api/v1/socket/calls.js) rings the other person (their browser tabs and
-   their Android phone) and passes the connection details. Mounted once by ChatProviders, so an
-   incoming call rings on any page. Group calls live in GroupCallProvider, inside. */
+/* One-to-one voice and video calls (WebRTC), ported from Amar Kotha. The audio and video go directly
+   between the two devices; the server (Backend/api/v1/socket/calls.js) rings the other person (their
+   browser tabs and their Android phone) and passes the connection details. Mounted once by
+   ChatProviders, so an incoming call rings on any page. Group calls live in GroupCallProvider, inside.
+
+   Every call has a video channel from the start, so either person can turn the camera on at any time
+   (a voice call becomes a video call without reconnecting). Camera on/off is told to the other side
+   with call:signal { type: 'media', video }. */
 
 type Phase = "idle" | "outgoing" | "incoming" | "connecting" | "active" | "ended";
+type Media = "audio" | "video";
 type Peer = { id: number; name: string };
 
 type CallState = {
@@ -23,19 +42,25 @@ type CallState = {
   callId: string | null;
   peer: Peer | null;
   conversationId: number | null;
+  media: Media; // how the call was started
   startedAt: number | null;
   muted: boolean;
+  camera: boolean; // my camera is on
+  remoteCamera: boolean; // theirs is on
+  expanded: boolean; // video full screen
   notice: string | null;
   reconnecting: boolean;
 };
 
 type CallApi = {
   state: CallState;
-  startCall: (options: { conversationId: number; peerName: string }) => void;
+  startCall: (options: { conversationId: number; peerName: string; media?: Media }) => void;
   accept: () => void;
   decline: () => void;
   hangUp: () => void;
   toggleMute: () => void;
+  toggleCamera: () => void;
+  toggleExpanded: () => void;
 };
 
 const IDLE: CallState = {
@@ -43,8 +68,12 @@ const IDLE: CallState = {
   callId: null,
   peer: null,
   conversationId: null,
+  media: "audio",
   startedAt: null,
   muted: false,
+  camera: false,
+  remoteCamera: false,
+  expanded: false,
   notice: null,
   reconnecting: false,
 };
@@ -71,7 +100,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const callIdRef = useRef<string | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
-  const localRef = useRef<MediaStream | null>(null);
+  const localRef = useRef<MediaStream | null>(null); // microphone
+  const cameraRef = useRef<MediaStreamTrack | null>(null);
+  const remoteRef = useRef<MediaStream>(new MediaStream());
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteAudio = useRef<HTMLAudioElement | null>(null);
   const levelRef = useRef(0); // remote voice level 0..1, drives the speaking ring
@@ -85,6 +118,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signal = (data: unknown) => {
     if (callIdRef.current) socket.emit("call:signal", { call_id: callIdRef.current, data });
   };
+  const tellCamera = () => signal({ type: "media", video: !!cameraRef.current });
 
   const stopTitle = () => {
     if (!titleRef.current) return;
@@ -104,7 +138,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     titleRef.current = { original, timer };
   };
 
-  /** Stops sound, microphone and connection; keeps the card for a moment with a note, then hides it. */
+  const stopCamera = () => {
+    cameraRef.current?.stop();
+    cameraRef.current = null;
+    setPreviewStream(null);
+  };
+
+  /** Stops sound, microphone, camera and connection; keeps the card for a moment with a note, then hides it. */
   const cleanup = useCallback((notice: string | null, withTone = true) => {
     attemptRef.current += 1;
     watchRef.current.forEach((t) => window.clearTimeout(t));
@@ -120,17 +160,22 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     pcRef.current = null;
     releaseMicrophone(localRef.current);
     localRef.current = null;
+    stopCamera();
+    remoteRef.current = new MediaStream();
+    setRemoteStream(null);
     pendingIce.current = [];
     callIdRef.current = null;
     if (remoteAudio.current) remoteAudio.current.srcObject = null;
     if (endTimer.current) window.clearTimeout(endTimer.current);
     if (notice) {
       if (withTone) playEndTone();
-      setState((s) => ({ ...s, phase: "ended", notice, reconnecting: false }));
+      setState((s) => ({ ...s, phase: "ended", notice, reconnecting: false, expanded: false, remoteCamera: false, camera: false }));
       endTimer.current = window.setTimeout(() => setState(IDLE), 2400);
     } else {
       setState(IDLE);
     }
+    // the helpers only touch refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** Measures how loud the other person is, for the ring around their avatar. */
@@ -149,7 +194,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         analyser.getByteTimeDomainData(data);
         let sum = 0;
         for (let i = 0; i < data.length; i += 1) sum += Math.abs(data[i] - 128);
-        const level = Math.min(1, (sum / data.length) / 18);
+        const level = Math.min(1, sum / data.length / 18);
         levelRef.current = levelRef.current * 0.7 + level * 0.3;
         raf = requestAnimationFrame(tick);
       };
@@ -163,19 +208,23 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const createPeer = (iceServers: RTCIceServer[], stream: MediaStream) => {
+  const createPeer = async (iceServers: RTCIceServer[], stream: MediaStream, role: "caller" | "callee") => {
     const pc = new RTCPeerConnection({ iceServers });
     pc.onicecandidate = (e) => {
       if (e.candidate) signal({ type: "ice", candidate: e.candidate.toJSON() });
     };
     pc.ontrack = (e) => {
-      const remote = e.streams[0] || new MediaStream([e.track]);
-      steadyPlayout(e.receiver);
-      if (remoteAudio.current) {
-        remoteAudio.current.srcObject = remote;
-        remoteAudio.current.play().catch(() => {});
+      const remote = remoteRef.current;
+      if (!remote.getTracks().includes(e.track)) remote.addTrack(e.track);
+      if (e.track.kind === "audio") {
+        steadyPlayout(e.receiver);
+        if (remoteAudio.current) {
+          remoteAudio.current.srcObject = remote;
+          remoteAudio.current.play().catch(() => {});
+        }
+        if (!meterStop.current) startMeter(new MediaStream([e.track]));
       }
-      if (!meterStop.current) startMeter(remote);
+      setRemoteStream(remote);
     };
     // connectionState where supported, the ICE state otherwise (older browsers)
     const onState = () => {
@@ -183,7 +232,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const ice = pc.iceConnectionState;
       if (conn === "connected" || ice === "connected" || ice === "completed") {
         clearWatch();
+        const first = stateRef.current.phase === "connecting";
         setState((s) => (s.phase === "connecting" ? { ...s, phase: "active", startedAt: Date.now(), reconnecting: false, notice: null } : { ...s, reconnecting: false }));
+        if (first) tellCamera();
+        void tuneVideoSender(videoTransceiver(pc)?.sender);
       } else if (conn === "disconnected" || ice === "disconnected") {
         setState((s) => ({ ...s, reconnecting: true }));
       } else if (conn === "failed" || ice === "failed") {
@@ -192,7 +244,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     pc.onconnectionstatechange = onState;
     pc.oniceconnectionstatechange = onState;
-    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    stream.getAudioTracks().forEach((track) => pc.addTrack(track, stream));
+    if (role === "caller") {
+      const video = addVideoChannel(pc);
+      if (cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
+    }
     pcRef.current = pc;
     return pc;
   };
@@ -263,29 +319,45 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   };
 
-  /** The first call asks for the microphone; if that takes a moment, say so instead of looking stuck. */
-  const getMicrophoneWithHint = async () => {
+  /** The first call asks for the microphone (and camera); if that takes a moment, say so instead of looking stuck. */
+  const withPermissionHint = async <T,>(task: () => Promise<T>, video: boolean) => {
     const hint = window.setTimeout(
-      () => setState((s) => ({ ...s, notice: "Allow the microphone in your browser to continue" })),
+      () => setState((s) => ({ ...s, notice: video ? "Allow the camera and microphone to continue" : "Allow the microphone in your browser to continue" })),
       1500,
     );
     try {
-      return await getMicrophone();
+      return await task();
     } finally {
       window.clearTimeout(hint);
     }
   };
 
+  /** Turns the camera on (or keeps going without it if it's blocked). */
+  const startCamera = async () => {
+    try {
+      const track = await getCamera(false);
+      cameraRef.current = track;
+      setPreviewStream(new MediaStream([track]));
+      track.onended = () => {
+        if (cameraRef.current === track) void toggleCamera(); // unplugged / taken by another app
+      };
+      return true;
+    } catch {
+      setState((s) => ({ ...s, notice: "Camera unavailable. Continuing with voice." }));
+      return false;
+    }
+  };
+
   /* ── Actions ── */
 
-  const startCall: CallApi["startCall"] = async ({ conversationId, peerName }) => {
+  const startCall: CallApi["startCall"] = async ({ conversationId, peerName, media = "audio" }) => {
     if (stateRef.current.phase !== "idle" && stateRef.current.phase !== "ended") return;
     if (endTimer.current) window.clearTimeout(endTimer.current);
-    setState({ ...IDLE, phase: "outgoing", peer: { id: 0, name: peerName }, conversationId, notice: "Starting…" });
+    setState({ ...IDLE, phase: "outgoing", media, peer: { id: 0, name: peerName }, conversationId, notice: "Starting…" });
     const attempt = attemptRef.current;
     let stream: MediaStream;
     try {
-      stream = await getMicrophoneWithHint();
+      stream = await withPermissionHint(getMicrophone, media === "video");
     } catch {
       if (attempt === attemptRef.current) cleanup("Microphone blocked. Allow it in the browser to call.", false);
       return;
@@ -295,10 +367,12 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
     localRef.current = stream;
+    if (media === "video" && (await startCamera())) setState((s) => ({ ...s, camera: true }));
+    if (attempt !== attemptRef.current) return stopCamera();
     setState((s) => ({ ...s, notice: "Starting…" }));
     socket.timeout(8000).emit(
       "call:invite",
-      { conversation_id: conversationId },
+      { conversation_id: conversationId, media },
       (err: unknown, res?: { ok: boolean; call_id?: string; callee?: Peer; message?: string }) => {
         if (attempt !== attemptRef.current) {
           // hung up before the server answered: end the call it just started
@@ -325,7 +399,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const attempt = attemptRef.current;
     let stream: MediaStream;
     try {
-      stream = await getMicrophoneWithHint();
+      stream = await withPermissionHint(getMicrophone, s.media === "video");
     } catch {
       if (attempt !== attemptRef.current) return;
       socket.emit("call:decline", { call_id: s.callId });
@@ -333,15 +407,17 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
     try {
+      if (s.media === "video" && (await startCamera())) setState((prev) => ({ ...prev, camera: true }));
       setState((prev) => ({ ...prev, notice: null }));
       const iceServers = await getIceServers();
       if (attempt !== attemptRef.current) {
         releaseMicrophone(stream); // the caller gave up meanwhile
+        stopCamera();
         return;
       }
       localRef.current = stream;
       roleRef.current = "callee";
-      createPeer(iceServers, stream); // ready before the caller's offer can arrive
+      await createPeer(iceServers, stream, "callee"); // ready before the caller's offer can arrive
       socket.timeout(8000).emit("call:accept", { call_id: s.callId }, (err: unknown, res?: { ok: boolean; message?: string }) => {
         if (attempt !== attemptRef.current) return;
         if (err || !res?.ok) cleanup(res?.message || "This call is no longer available.", false);
@@ -378,15 +454,36 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setState((s) => ({ ...s, muted }));
   };
 
+  async function toggleCamera() {
+    const pc = pcRef.current;
+    const sender = pc ? videoTransceiver(pc)?.sender : null;
+    if (cameraRef.current) {
+      stopCamera();
+      await sender?.replaceTrack(null).catch(() => {});
+      setState((s) => ({ ...s, camera: false }));
+      tellCamera();
+      return;
+    }
+    if (!(await startCamera())) return;
+    if (sender && cameraRef.current) {
+      await sender.replaceTrack(cameraRef.current).catch(() => {});
+      void tuneVideoSender(sender);
+    }
+    setState((s) => ({ ...s, camera: true, notice: s.notice === "Camera unavailable. Continuing with voice." ? null : s.notice }));
+    tellCamera();
+  }
+
+  const toggleExpanded = () => setState((s) => ({ ...s, expanded: !s.expanded }));
+
   /* ── Server events ── */
 
   useEffect(() => {
-    const onIncoming = (p: { call_id: string; conversation_id: number; caller: Peer }) => {
+    const onIncoming = (p: { call_id: string; conversation_id: number; media?: Media; caller: Peer }) => {
       const phase = stateRef.current.phase;
       if (phase !== "idle" && phase !== "ended") return;
       if (endTimer.current) window.clearTimeout(endTimer.current);
       callIdRef.current = p.call_id;
-      setState({ ...IDLE, phase: "incoming", callId: p.call_id, peer: p.caller, conversationId: p.conversation_id });
+      setState({ ...IDLE, phase: "incoming", callId: p.call_id, peer: p.caller, conversationId: p.conversation_id, media: p.media === "video" ? "video" : "audio" });
       playRingtone();
       flashTitle(`📞 ${p.caller.name} is calling…`);
     };
@@ -400,7 +497,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const iceServers = await getIceServers();
         if (attempt !== attemptRef.current || !localRef.current) return; // hung up meanwhile
-        const pc = createPeer(iceServers, localRef.current);
+        const pc = await createPeer(iceServers, localRef.current, "caller");
         preferVoiceCodecs(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(tuneOpus(offer));
@@ -414,14 +511,20 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
-    const onSignal = async (p: { call_id: string; data: { type: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit } }) => {
+    const onSignal = async (p: { call_id: string; data: { type: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; video?: boolean } }) => {
       if (p.call_id !== callIdRef.current) return;
+      const { data } = p;
+      if (data.type === "media") {
+        setState((s) => ({ ...s, remoteCamera: !!data.video }));
+        return;
+      }
       const pc = pcRef.current;
       if (!pc) return;
-      const { data } = p;
       try {
         if (data.type === "offer" && data.sdp) {
           await pc.setRemoteDescription(data.sdp);
+          const video = adoptVideoChannel(pc);
+          if (video && cameraRef.current && video.sender.track !== cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
           await flushIce();
           preferVoiceCodecs(pc);
           const answer = await pc.createAnswer();
@@ -451,7 +554,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (p.call_id === callIdRef.current && stateRef.current.phase === "incoming") cleanup(null);
     };
 
-    // The audio keeps flowing when only the live connection drops, so the call waits for it to come
+    // The media keeps flowing when only the live connection drops, so the call waits for it to come
     // back (the server holds the call for 20 seconds) instead of ending at once.
     const onDisconnect = () => {
       if (!callIdRef.current) return;
@@ -468,6 +571,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (err || !res?.ok) return cleanup("Call dropped");
         setState((s) => ({ ...s, reconnecting: false }));
         void restartIce(); // new network paths in case this device changed networks
+        tellCamera();
       });
     };
 
@@ -479,6 +583,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (p.call_id !== callIdRef.current) return;
       setState((s) => ({ ...s, reconnecting: false }));
       void restartIce(); // only the caller offers again; the other side answers as usual
+      tellCamera();
     };
 
     socket.on("call:incoming", onIncoming);
@@ -519,22 +624,33 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [cleanup]);
 
   const api = useMemo<CallApi>(
-    () => ({ state, startCall, accept, decline, hangUp, toggleMute }),
+    () => ({ state, startCall, accept, decline, hangUp, toggleMute, toggleCamera, toggleExpanded }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state],
   );
 
+  const showVideo =
+    (state.phase === "connecting" || state.phase === "active" || state.phase === "outgoing") &&
+    (state.camera || state.remoteCamera || state.media === "video");
+
   return (
     <CallContext.Provider value={api}>
       <GroupCallProvider>{children}</GroupCallProvider>
       <audio ref={remoteAudio} autoPlay playsInline />
-      {createPortal(<CallCard api={api} levelRef={levelRef} />, document.body)}
+      {createPortal(
+        showVideo ? (
+          <VideoStage api={api} remote={remoteStream} preview={previewStream} />
+        ) : (
+          <CallCard api={api} levelRef={levelRef} />
+        ),
+        document.body,
+      )}
     </CallContext.Provider>
   );
 };
 
-/* ───────── The floating call card ───────── */
+/* ───────── The floating call card (voice, ringing, ended) ───────── */
 
 const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number> }> = ({ api, levelRef }) => {
   const { state } = api;
@@ -561,9 +677,12 @@ const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number
 
   const visible = state.phase !== "idle";
   const ringing = state.phase === "incoming" || state.phase === "outgoing";
+  const video = state.media === "video";
   const status =
     state.phase === "incoming"
-      ? "Incoming voice call"
+      ? video
+        ? "Incoming video call"
+        : "Incoming voice call"
       : state.phase === "outgoing"
         ? state.notice || "Calling…"
         : state.phase === "connecting"
@@ -576,69 +695,150 @@ const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number
 
   return (
     <div className="callcard-dock">
-    <AnimatePresence>
-      {visible && (
-        <motion.div
-          layout
-          className={`callcard is-${state.phase}`}
-          role="dialog"
-          aria-live="polite"
-          aria-label={`Voice call with ${state.peer?.name || "user"}`}
-          initial={{ opacity: 0, y: -36, scale: 0.9 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -28, scale: 0.94, transition: { duration: 0.2 } }}
-          transition={{ type: "spring", stiffness: 340, damping: 26 }}
-        >
-          <div className="callcard-who">
-            <span className="callcard-av">
-              {ringing && (
-                <>
-                  <i className="callcard-pulse" />
-                  <i className="callcard-pulse is-late" />
-                </>
-              )}
-              {state.phase === "active" && <span ref={ringRef} className="callcard-level" />}
-              <ChatAvatar name={state.peer?.name} size={44} />
-            </span>
-            <div className="callcard-text">
-              <div className="callcard-name">{state.peer?.name || "Voice call"}</div>
-              <div className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</div>
+      <AnimatePresence>
+        {visible && (
+          <motion.div
+            layout
+            className={`callcard is-${state.phase}`}
+            role="dialog"
+            aria-live="polite"
+            aria-label={`${video ? "Video" : "Voice"} call with ${state.peer?.name || "user"}`}
+            initial={{ opacity: 0, y: -36, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -28, scale: 0.94, transition: { duration: 0.2 } }}
+            transition={{ type: "spring", stiffness: 340, damping: 26 }}
+          >
+            <div className="callcard-who">
+              <span className="callcard-av">
+                {ringing && (
+                  <>
+                    <i className="callcard-pulse" />
+                    <i className="callcard-pulse is-late" />
+                  </>
+                )}
+                {state.phase === "active" && <span ref={ringRef} className="callcard-level" />}
+                <ChatAvatar name={state.peer?.name} size={44} />
+              </span>
+              <div className="callcard-text">
+                <div className="callcard-name">{state.peer?.name || "Call"}</div>
+                <div className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</div>
+              </div>
             </div>
-          </div>
 
-          {state.phase !== "ended" && (
-            <div className="callcard-actions">
-              {state.phase === "incoming" ? (
-                <>
-                  <button type="button" className="callcard-btn is-decline" onClick={api.decline} aria-label="Decline">
-                    <HangUpIcon />
-                  </button>
-                  <button type="button" className="callcard-btn is-accept" onClick={api.accept} aria-label="Accept">
-                    <Phone size={20} />
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className={`callcard-btn is-mute${state.muted ? " is-on" : ""}`}
-                    onClick={api.toggleMute}
-                    disabled={state.phase === "outgoing" && !state.callId}
-                    aria-label={state.muted ? "Unmute" : "Mute"}
-                    aria-pressed={state.muted}
-                  >
-                    {state.muted ? <MicOff size={19} /> : <Mic size={19} />}
-                  </button>
-                  <button type="button" className="callcard-btn is-decline" onClick={api.hangUp} aria-label="Hang up">
-                    <HangUpIcon />
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </motion.div>
-      )}
-    </AnimatePresence>
+            {state.phase !== "ended" && (
+              <div className="callcard-actions">
+                {state.phase === "incoming" ? (
+                  <>
+                    <button type="button" className="callcard-btn is-decline" onClick={api.decline} aria-label="Decline">
+                      <HangUpIcon />
+                    </button>
+                    <button type="button" className="callcard-btn is-accept" onClick={api.accept} aria-label="Accept">
+                      {video ? <Video size={20} /> : <Phone size={20} />}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={`callcard-btn is-mute${state.camera ? " is-on" : ""}`}
+                      onClick={api.toggleCamera}
+                      disabled={state.phase === "outgoing" && !state.callId}
+                      aria-label={state.camera ? "Turn camera off" : "Turn camera on"}
+                      aria-pressed={state.camera}
+                    >
+                      {state.camera ? <Video size={19} /> : <VideoOff size={19} />}
+                    </button>
+                    <button
+                      type="button"
+                      className={`callcard-btn is-mute${state.muted ? " is-on" : ""}`}
+                      onClick={api.toggleMute}
+                      disabled={state.phase === "outgoing" && !state.callId}
+                      aria-label={state.muted ? "Unmute" : "Mute"}
+                      aria-pressed={state.muted}
+                    >
+                      {state.muted ? <MicOff size={19} /> : <Mic size={19} />}
+                    </button>
+                    <button type="button" className="callcard-btn is-decline" onClick={api.hangUp} aria-label="Hang up">
+                      <HangUpIcon />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
+  );
+};
+
+/* ───────── Video: their picture large, mine small, round controls ───────── */
+
+const VideoEl: React.FC<{ stream: MediaStream | null; className: string; mirror?: boolean }> = ({ stream, className, mirror }) => {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.srcObject !== stream) el.srcObject = stream;
+    if (stream) el.play().catch(() => {});
+  }, [stream]);
+  // audio plays through the call's <audio>; the picture is always muted
+  return <video ref={ref} className={`${className}${mirror ? " is-mirror" : ""}`} autoPlay playsInline muted />;
+};
+
+const VideoStage: React.FC<{ api: CallApi; remote: MediaStream | null; preview: MediaStream | null }> = ({ api, remote, preview }) => {
+  const { state } = api;
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, []);
+  const theirVideo = state.remoteCamera && !!remote && remote.getVideoTracks().length > 0;
+  const status =
+    state.phase === "outgoing"
+      ? state.notice || "Calling…"
+      : state.phase === "connecting"
+        ? state.notice || "Connecting…"
+        : state.reconnecting
+          ? "Reconnecting…"
+          : fmtClock(now - (state.startedAt || now));
+
+  return (
+    <motion.div
+      className={`vstage${state.expanded ? " is-full" : ""}`}
+      role="dialog"
+      aria-label={`Video call with ${state.peer?.name || "user"}`}
+      initial={{ opacity: 0, scale: 0.94, y: -20 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      transition={{ type: "spring", stiffness: 320, damping: 28 }}
+    >
+      {theirVideo ? (
+        <VideoEl stream={remote} className="vstage-remote" />
+      ) : (
+        <div className="vstage-placeholder">
+          <ChatAvatar name={state.peer?.name} size={state.expanded ? 132 : 92} />
+          {state.phase === "active" && !state.remoteCamera && <span>Camera off</span>}
+        </div>
+      )}
+      <div className="vstage-top">
+        <div className="vstage-name">{state.peer?.name || "Video call"}</div>
+        <div className={`vstage-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</div>
+      </div>
+      {state.camera && preview && <VideoEl stream={preview} className="vstage-local" mirror />}
+      <div className="vstage-controls">
+        <button type="button" className={`vstage-btn${state.muted ? " is-on" : ""}`} onClick={api.toggleMute} aria-label={state.muted ? "Unmute" : "Mute"} aria-pressed={state.muted}>
+          {state.muted ? <MicOff size={21} /> : <Mic size={21} />}
+        </button>
+        <button type="button" className={`vstage-btn${!state.camera ? " is-on" : ""}`} onClick={api.toggleCamera} aria-label={state.camera ? "Turn camera off" : "Turn camera on"} aria-pressed={state.camera}>
+          {state.camera ? <Video size={21} /> : <VideoOff size={21} />}
+        </button>
+        <button type="button" className="vstage-btn" onClick={api.toggleExpanded} aria-label={state.expanded ? "Exit full screen" : "Full screen"}>
+          {state.expanded ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
+        </button>
+        <button type="button" className="vstage-btn is-hangup" onClick={api.hangUp} aria-label="Hang up">
+          <HangUpIcon />
+        </button>
+      </div>
+    </motion.div>
   );
 };
