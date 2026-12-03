@@ -1,14 +1,25 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
+import { message } from "antd";
 import { ChevronDown, Maximize2, Mic, MicOff, Minimize2, Phone, Video, VideoOff } from "lucide-react";
 import HangUpIcon from "./HangUpIcon";
+import DeviceMenu from "./DeviceMenu";
+import DraggableStage from "./DraggableStage";
 import { socket } from "../../hooks/socket";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
 import {
+  DeviceChoice,
+  DeviceKind,
   FALLBACK_ICE,
   GROUP_VOICE_KBPS,
+  audioSender,
+  micDeviceOf,
+  playThrough,
+  preferredDevice,
+  preferredDevices,
+  rememberDevice,
   addVideoChannel,
   adoptVideoChannel,
   getCamera,
@@ -74,6 +85,9 @@ type GroupCallApi = {
   /** each other member's audio+video, and my own camera preview */
   streams: Record<number, MediaStream>;
   preview: MediaStream | null;
+  /** the microphone, camera and speaker in use (or chosen for the next call) */
+  devices: DeviceChoice;
+  pickDevice: (kind: DeviceKind, deviceId: string) => void;
 };
 
 type JoinReply = {
@@ -120,6 +134,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const streamsRef = useRef(new Map<number, MediaStream>());
   const [streams, setStreams] = useState<Record<number, MediaStream>>({});
   const [preview, setPreview] = useState<MediaStream | null>(null);
+  const [devices, setDevices] = useState<DeviceChoice>(preferredDevices);
   const publishStreams = () => setStreams(Object.fromEntries(streamsRef.current));
   const iceRef = useRef<RTCIceServer[]>(FALLBACK_ICE);
   const peers = useRef(new Map<number, Peer>());
@@ -208,6 +223,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     audio.autoplay = true;
     audio.setAttribute("playsinline", "");
     audioBox.current?.appendChild(audio);
+    void playThrough(audio, preferredDevice("audiooutput"));
     const peer: Peer = { pc, pending: [], audio, offerer: false, timers: [] };
     peers.current.set(id, peer);
     // not connected after a while: the side that offered tries new network paths once, then "Can't connect"
@@ -302,6 +318,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const track = await getCamera(true);
       cameraRef.current = track;
       setPreview(new MediaStream([track]));
+      setDevices((d) => ({ ...d, videoinput: track.getSettings().deviceId || d.videoinput }));
       return true;
     } catch {
       setState((s) => ({ ...s, notice: "Camera unavailable. Continuing with voice." }));
@@ -331,6 +348,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return;
     }
     localRef.current = stream;
+    setDevices((d) => ({ ...d, audioinput: micDeviceOf(stream) || d.audioinput }));
     const withCamera = video && (await startCamera());
     if (attempt !== attemptRef.current) return;
     socket.timeout(8000).emit(event, payload, (err: unknown, res?: JoinReply) => {
@@ -422,6 +440,71 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const toggleExpanded = () => setState((s) => ({ ...s, expanded: !s.expanded }));
+
+  /** Switches the microphone, camera or speaker for everyone in the call (no reconnecting: the new
+      track replaces the old one on every connection), and remembers it for the next calls. */
+  const pickDevice = async (kind: DeviceKind, deviceId: string) => {
+    rememberDevice(kind, deviceId);
+    setDevices((d) => ({ ...d, [kind]: deviceId }));
+    const all = [...peers.current.values()];
+    if (kind === "audiooutput") {
+      await Promise.all(all.map((p) => playThrough(p.audio, deviceId)));
+      return;
+    }
+    if (kind === "audioinput") {
+      const old = localRef.current;
+      if (!old) return; // used for the next call
+      try {
+        const next = await getMicrophone(deviceId);
+        if (localRef.current !== old) {
+          releaseMicrophone(next); // left the call meanwhile
+          return;
+        }
+        const track = next.getAudioTracks()[0];
+        if (track) track.enabled = !stateRef.current.muted;
+        await Promise.all(
+          all.map((p) => {
+            const sender = audioSender(p.pc);
+            return sender && track ? sender.replaceTrack(track).catch(() => {}) : undefined;
+          }),
+        );
+        localRef.current = next;
+        const meId = stateRef.current.me?.id;
+        if (meId && meter.current) {
+          meter.current.remove(meId);
+          meter.current.add(meId, next); // my own speaking ring follows the new microphone
+        }
+        releaseMicrophone(old);
+        setDevices((d) => ({ ...d, audioinput: micDeviceOf(next) || deviceId }));
+      } catch {
+        message.error("Couldn't use that microphone.");
+      }
+      return;
+    }
+    const old = cameraRef.current;
+    if (!old) return; // used the next time the camera goes on
+    try {
+      const track = await getCamera(true, "user", deviceId);
+      if (cameraRef.current !== old) {
+        track.stop(); // the camera went off meanwhile
+        return;
+      }
+      cameraRef.current = track;
+      setPreview(new MediaStream([track]));
+      await Promise.all(
+        all.map(async (p) => {
+          const sender = videoTransceiver(p.pc)?.sender;
+          if (!sender) return;
+          await sender.replaceTrack(track).catch(() => {});
+          await tuneVideoSender(sender, true);
+        }),
+      );
+      old.stop();
+      setDevices((d) => ({ ...d, videoinput: track.getSettings().deviceId || deviceId }));
+    } catch {
+      message.error("Couldn't use that camera.");
+    }
+  };
 
   /* ── Server events ── */
 
@@ -603,10 +686,10 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [cleanup]);
 
   const api = useMemo<GroupCallApi>(
-    () => ({ state, rooms, startGroupCall, join, decline, leave, toggleMute, toggleCamera, toggleExpanded, streams, preview }),
+    () => ({ state, rooms, startGroupCall, join, decline, leave, toggleMute, toggleCamera, toggleExpanded, streams, preview, devices, pickDevice }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, rooms, streams, preview],
+    [state, rooms, streams, preview, devices],
   );
 
   return (
@@ -787,6 +870,7 @@ const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => numb
                       >
                         {state.muted ? <MicOff size={19} /> : <Mic size={19} />}
                       </button>
+                      <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="card" />
                       <button type="button" className="callcard-btn is-decline" onClick={api.leave} aria-label="Leave call">
                         <HangUpIcon />
                       </button>
@@ -908,14 +992,11 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
   const cols = members.length <= 1 ? 1 : members.length <= 4 ? 2 : 3;
 
   return (
-    <motion.div
+    <DraggableStage
       ref={rootRef}
+      expanded={state.expanded}
       className={`vstage gstage${state.expanded ? " is-full" : ""}`}
-      role="dialog"
-      aria-label={`Group video call in ${room?.group_name || "group"}`}
-      initial={{ opacity: 0, scale: 0.94, y: -20 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 320, damping: 28 }}
+      ariaLabel={`Group video call in ${room?.group_name || "group"}`}
     >
       <div className={`gstage-grid${cols === 2 && members.length % 2 === 1 ? " is-odd" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
         {members.map((m) => {
@@ -953,6 +1034,7 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
         <button type="button" className={`vstage-btn${!state.camera ? " is-on" : ""}`} onClick={api.toggleCamera} aria-label={state.camera ? "Turn camera off" : "Turn camera on"} aria-pressed={state.camera}>
           {state.camera ? <Video size={21} /> : <VideoOff size={21} />}
         </button>
+        <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" />
         <button type="button" className="vstage-btn" onClick={api.toggleExpanded} aria-label={state.expanded ? "Exit full screen" : "Full screen"}>
           {state.expanded ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
         </button>
@@ -960,6 +1042,6 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
           <HangUpIcon />
         </button>
       </div>
-    </motion.div>
+    </DraggableStage>
   );
 };

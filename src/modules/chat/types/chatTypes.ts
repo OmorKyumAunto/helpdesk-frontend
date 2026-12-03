@@ -8,6 +8,7 @@ export interface IChatPerson {
   designation?: string | null;
   department?: string | null;
   unit_name?: string | null;
+  email?: string | null;
   online?: boolean;
 }
 
@@ -48,6 +49,8 @@ export interface IConversation {
   id: number;
   type: ChatKind;
   title: string;
+  /** false for a group without its own name: its title is made from the members' names */
+  named?: boolean;
   other_user: { id: number; name: string; employee_id: string | null; role_id: number | null; online: boolean } | null;
   member_count: number;
   is_member: boolean;

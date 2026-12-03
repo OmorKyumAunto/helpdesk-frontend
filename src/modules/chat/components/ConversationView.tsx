@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Spin, Tooltip, message as toast } from "antd";
+import { Button, Input, Modal, Spin, Tooltip, message as toast } from "antd";
 import { ArrowDown, ArrowLeft, Info, Phone, PhoneCall, Send, Video } from "lucide-react";
 import { socket } from "../../../hooks/socket";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
@@ -16,24 +16,31 @@ import {
   setParticipants,
   upsertMessage,
 } from "../store/chatSlice";
-import { IChatMessage } from "../types/chatTypes";
+import { IChatMessage, IConversation } from "../types/chatTypes";
 import { dayLabel, lastSeenText, newClientId, startsGroup } from "../utils/format";
 import { useCall } from "../../calls/CallProvider";
 import { inGroupCall, useGroupCall } from "../../calls/GroupCallProvider";
 import ChatAvatar from "./ChatAvatar";
 import MessageBubble, { Tick } from "./MessageBubble";
+import ChatInfoPanel from "./ChatInfoPanel";
+import { useNow, usePresence } from "../hooks/usePresence";
 
 type Props = {
   conversationId: number;
   myId: number | null;
   onBack: () => void;
-  onOpenInfo: () => void;
+  /** opens a one-to-one chat with someone (from the group members list) */
+  onMessagePerson: (userId: number) => void;
+  /** this chat's row in the chat list: the header shows its name and status at once, before the details load */
+  preview?: IConversation;
+  /** the messenger's root element: the chat details card is centred over it */
+  overlayRoot?: HTMLElement | null;
 };
 
 const EMPTY: IChatMessage[] = [];
 const PAGE = 30;
 
-const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpenInfo }) => {
+const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMessagePerson, overlayRoot, preview }) => {
   const dispatch = useAppDispatch();
   const { data: convRes, isLoading: convLoading } = useGetChatConversationQuery(conversationId);
   const conv = convRes?.data;
@@ -54,6 +61,9 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
   const [loadingFirst, setLoadingFirst] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [showJump, setShowJump] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [confirmGroupCall, setConfirmGroupCall] = useState<"audio" | "video" | null>(null);
+  const closeInfo = useCallback(() => setInfoOpen(false), []);
   const [, setTick] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -65,9 +75,14 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
-  const isGroup = conv?.type === "group";
+  const isGroup = (conv ?? preview)?.type === "group";
   const other = !isGroup ? conv?.participants.find((p) => p.id !== myId) : undefined;
-  const otherId = other?.id ?? conv?.other_user?.id;
+  const otherId = other?.id ?? conv?.other_user?.id ?? preview?.other_user?.id;
+  const headTitle = conv?.title || preview?.title || " ";
+
+  // "Online" / "Last seen …" for the people in this chat, checked with the server and kept current
+  usePresence(conv?.participants.filter((p) => p.id !== myId).map((p) => p.id) || [otherId]);
+  useNow(30000);
 
   /* ── load: first page when opened, then catch up after reconnects ── */
   useEffect(() => {
@@ -295,8 +310,8 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
     if (!conv || busy) return;
     if (!conv.is_member) return;
     if (isGroup) {
-      if (liveRoom) groupCall?.join(liveRoom.call_id);
-      else groupCall?.startGroupCall({ conversationId, title: conv.title, media });
+      if (liveRoom) groupCall?.join(liveRoom.call_id); // already going on: just join
+      else setConfirmGroupCall(media); // it rings everyone in the group: ask first
     } else {
       call?.startCall({ conversationId, peerName: conv.title, media });
     }
@@ -304,7 +319,13 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
 
   /* ── header text ── */
   const subtitle = (() => {
-    if (!conv) return "";
+    if (!conv) {
+      // details still loading: what the chat list already knows
+      if (!preview) return "";
+      if (isGroup) return `${preview.member_count} members`;
+      if (otherId && onlineMap[otherId]) return "Online";
+      return otherId && lastSeenMap[otherId] ? lastSeenText(lastSeenMap[otherId]) : "";
+    }
     if (typingNames.length) {
       return isGroup
         ? `${typingNames.slice(0, 2).join(", ")}${typingNames.length > 2 ? " and others" : ""} typing…`
@@ -326,10 +347,10 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
         <button type="button" className="hdchat-icon-btn hdchat-round hdchat-back" onClick={onBack} aria-label="Back to chats">
           <ArrowLeft size={19} />
         </button>
-        <button type="button" className="hdchat-conv-who" onClick={onOpenInfo} aria-label="Chat details">
-          <ChatAvatar name={conv?.title} group={isGroup} userId={otherId} size={46} />
+        <button type="button" className="hdchat-conv-who" onClick={() => setInfoOpen((v) => !v)} aria-label="Chat details" aria-expanded={infoOpen}>
+          <ChatAvatar name={headTitle} group={isGroup} userId={otherId} size={46} />
           <span className="hdchat-conv-text">
-            <span className="hdchat-conv-title">{conv?.title || " "}</span>
+            <span className="hdchat-conv-title">{headTitle}</span>
             <span className={`hdchat-conv-sub${typingNames.length ? " is-typing" : ""}${!isGroup && otherId && onlineMap[otherId] ? " is-online" : ""}`}>
               {subtitle}
             </span>
@@ -347,19 +368,19 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
           ) : (
             <>
               <Tooltip title={busy ? "You're already in a call" : isGroup ? "Group video call" : "Video call"}>
-                <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => startCall("video")} disabled={!conv || !!busy || !conv.is_member} aria-label="Video call">
+                <button type="button" className="hdchat-icon-btn hdchat-round hdchat-soft" onClick={() => startCall("video")} disabled={!conv || !!busy || !conv.is_member} aria-label="Video call">
                   <Video size={20} />
                 </button>
               </Tooltip>
               <Tooltip title={busy ? "You're already in a call" : isGroup ? "Group voice call" : "Voice call"}>
-                <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => startCall("audio")} disabled={!conv || !!busy || !conv.is_member} aria-label="Voice call">
+                <button type="button" className="hdchat-icon-btn hdchat-round hdchat-soft" onClick={() => startCall("audio")} disabled={!conv || !!busy || !conv.is_member} aria-label="Voice call">
                   <Phone size={19} />
                 </button>
               </Tooltip>
             </>
           )}
           <Tooltip title={isGroup ? "Group info" : "Contact info"}>
-            <button type="button" className="hdchat-icon-btn hdchat-round" onClick={onOpenInfo} aria-label="Chat details">
+            <button type="button" className={`hdchat-icon-btn hdchat-round hdchat-soft${infoOpen ? " is-on" : ""}`} onClick={() => setInfoOpen((v) => !v)} aria-label="Chat details" aria-expanded={infoOpen}>
               <Info size={19} />
             </button>
           </Tooltip>
@@ -459,6 +480,65 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onOpe
           </button>
         </div>
       )}
+
+      <Modal
+        open={!!confirmGroupCall}
+        onCancel={() => setConfirmGroupCall(null)}
+        onOk={() => {
+          const media = confirmGroupCall || "audio";
+          setConfirmGroupCall(null);
+          if (conv && !busy) groupCall?.startGroupCall({ conversationId, title: conv.title, media });
+        }}
+        okText="Start call"
+        cancelText="Cancel"
+        width={420}
+        centered
+        className="hdchat-modal hdchat-confirm"
+        title={
+          <div className="hdchat-modal-head">
+            <span className="hdchat-modal-icon" aria-hidden="true">
+              {confirmGroupCall === "video" ? <Video size={19} /> : <Phone size={19} />}
+            </span>
+            <span>
+              <strong>Start a group {confirmGroupCall === "video" ? "video" : "voice"} call?</strong>
+              <small>{conv?.title}</small>
+            </span>
+          </div>
+        }
+      >
+        {conv && (
+          <div className="hdchat-confirm-body">
+            <div className="hdchat-confirm-people" aria-hidden="true">
+              {conv.participants
+                .filter((p) => p.id !== myId)
+                .slice(0, 5)
+                .map((p) => (
+                  <ChatAvatar key={p.id} name={p.name} size={36} />
+                ))}
+              {conv.participants.length - 1 > 5 && <span className="hdchat-confirm-more">+{conv.participants.length - 6}</span>}
+            </div>
+            <p>
+              Everyone in this group ({conv.participants.length - 1} {conv.participants.length - 1 === 1 ? "person" : "people"}) will be called. Their
+              phones ring too.
+            </p>
+          </div>
+        )}
+      </Modal>
+
+      <ChatInfoPanel
+        open={infoOpen}
+        onClose={closeInfo}
+        conversation={conv}
+        myId={myId}
+        busy={!!busy}
+        liveCall={!!(isGroup && liveRoom)}
+        onCall={(media) => {
+          setInfoOpen(false);
+          startCall(media);
+        }}
+        onMessagePerson={onMessagePerson}
+        container={overlayRoot}
+      />
     </section>
   );
 };

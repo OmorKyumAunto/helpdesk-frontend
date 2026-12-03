@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Button, Input, Modal, message } from "antd";
-import { X } from "lucide-react";
+import { MessageCirclePlus, Users, X } from "lucide-react";
+import ChatAvatar from "./ChatAvatar";
 import ContactPicker from "./ContactPicker";
 import { useCreateChatGroupMutation, useOpenDirectChatMutation } from "../api/chatEndPoints";
 import { IChatPerson } from "../types/chatTypes";
@@ -54,37 +55,76 @@ const NewChatModal: React.FC<Props> = ({ open, mode, onClose, onOpened }) => {
     }
   };
 
+  const isGroup = mode === "group";
+  // no name: the group shows its members' names, like Messenger (same short names as the server)
+  const shortName = (name: string) => {
+    const parts = name.trim().split(/\s+/);
+    const skip = (p: string) =>
+      /^(md|mohd|mohammad|mohammed|muhammad|mst|mrs|mr|ms|dr|engr|sk|sheikh)\.?$/i.test(p) ||
+      /^[A-Za-z]\.?$/.test(p) ||
+      /^([A-Za-z]\.){2,}[A-Za-z]?\.?$/.test(p) ||
+      /^[A-Z]{2,3}$/.test(p);
+    return (parts.find((p) => !skip(p)) || parts[0] || "").replace(/[.,]+$/, "");
+  };
+  const names = members.map((m) => shortName(m.name));
+  const autoName =
+    names.length <= 1 ? names.join("") : names.length <= 3 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : `${names.slice(0, 2).join(", ")} and ${names.length - 2} others`;
+  const hint = !members.length
+    ? "Add at least one person"
+    : `${members.length + 1} people, including you`;
+
   return (
     <Modal
       open={open}
       onCancel={close}
-      title={mode === "direct" ? "New chat" : "New group"}
+      title={
+        <div className="hdchat-modal-head">
+          <span className="hdchat-modal-icon" aria-hidden="true">
+            {isGroup ? <Users size={19} /> : <MessageCirclePlus size={19} />}
+          </span>
+          <span>
+            <strong>{isGroup ? "New group" : "New chat"}</strong>
+            <small>{isGroup ? "Pick the people, and give it a name if you like" : "Pick someone to message or call"}</small>
+          </span>
+        </div>
+      }
       footer={
-        mode === "group" ? (
-          <Button type="primary" loading={creating} disabled={!title.trim() || !members.length} onClick={submitGroup}>
-            Create group{members.length ? ` · ${members.length + 1} people` : ""}
-          </Button>
+        isGroup ? (
+          <div className="hdchat-modal-foot">
+            <span className="hdchat-modal-hint" aria-live="polite">
+              {hint}
+            </span>
+            <Button onClick={close}>Cancel</Button>
+            <Button type="primary" loading={creating} disabled={!members.length} onClick={submitGroup}>
+              Create group
+            </Button>
+          </div>
         ) : null
       }
       destroyOnClose
-      width={480}
+      width={500}
       className="hdchat-modal"
     >
-      {mode === "group" && (
+      {isGroup && (
         <>
-          <Input
-            autoFocus
-            maxLength={120}
-            placeholder="Group name, e.g. IT Support · Unit 2"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="hdchat-group-name"
-          />
+          <div className="hdchat-group-head">
+            <ChatAvatar name={title.trim() || autoName || "New group"} group size={48} />
+            <Input
+              autoFocus
+              maxLength={120}
+              placeholder={autoName ? `Group name (optional): ${autoName}` : "Group name (optional)"}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="hdchat-group-name"
+              aria-label="Group name"
+            />
+          </div>
           {members.length > 0 && (
             <div className="hdchat-chips" aria-label="People in the new group">
               {members.map((m) => (
                 <span key={m.id} className="hdchat-chip">
-                  {m.name}
+                  <ChatAvatar name={m.name} size={24} />
+                  <span className="hdchat-chip-name">{m.name}</span>
                   <button type="button" aria-label={`Remove ${m.name}`} onClick={() => toggle(m)}>
                     <X size={12} />
                   </button>

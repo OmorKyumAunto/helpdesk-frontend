@@ -1,10 +1,12 @@
-/* The round messenger button beside the AI Assistant capsule, and the floating chat window.
-   --ai-dock-space is set by AIAssistantDock: the width its capsule takes up right now (0 when hidden),
-   so the button always sits just to its left. */
+/* The round messenger button in the bottom-right corner, and the floating chat window.
+   The button comes after the AI Assistant capsule: while it is on the page (ChatPanel puts
+   .hdchat-has-launcher on <html>) --chat-dock-space tells AIAssistantDock how far left to sit. */
+
+:root.hdchat-has-launcher { --chat-dock-space: 70px; }
 
 .hdchat-launcher {
   position: fixed;
-  right: calc(18px + var(--ai-dock-space, 0px));
+  right: 18px;
   bottom: 34px;
   z-index: 2550;
   width: 58px;
@@ -18,7 +20,7 @@
   color: #fff;
   cursor: pointer;
   box-shadow: 0 14px 34px rgba(79, 70, 229, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  transition: right 0.32s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s;
+  transition: box-shadow 0.2s;
 }
 .hdchat-launcher:focus-visible { outline: 3px solid #c7d2fe; outline-offset: 3px; }
 .hdchat-launcher.is-open { box-shadow: 0 10px 26px rgba(79, 70, 229, 0.3); }
@@ -59,7 +61,7 @@
 
 .hdchat-preview {
   position: fixed;
-  right: calc(18px + var(--ai-dock-space, 0px));
+  right: 18px;
   bottom: 104px;
   z-index: 2560;
   display: flex;
@@ -75,7 +77,6 @@
   cursor: pointer;
   font: inherit;
   color: #121826;
-  transition: right 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .hdchat-preview-text { display: flex; flex-direction: column; min-width: 0; }
 .hdchat-preview-text strong { font-size: 13px; }
@@ -103,7 +104,12 @@
 /* Small or short screens (a phone, a small browser window, a high display scale): the messenger
    takes the whole window, and the button and the AI Assistant step aside while it's open
    (it closes with the ✕ in its chat list). */
+/* The ✕ in the chat list is only needed where the messenger fills the screen; elsewhere the round
+   button or a click outside closes it. */
+.hdchat .hdchat-close { display: none; }
+
 @media (max-width: 760px), (max-height: 640px) {
+  .hdchat .hdchat-close { display: inline-flex; }
   .hdchat-panel {
     inset: 0;
     width: 100%;
@@ -116,6 +122,7 @@
   body.hdchat-panel-open .dbl-min-pill { display: none !important; }
 }
 @media (max-width: 640px) {
+  :root.hdchat-has-launcher { --chat-dock-space: 64px; }
   .hdchat-launcher { right: 16px; bottom: 18px; width: 54px; height: 54px; }
   .hdchat-preview { right: 16px; bottom: 84px; max-width: calc(100vw - 32px); }
 }

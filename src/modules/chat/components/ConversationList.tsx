@@ -23,9 +23,11 @@ type Props = {
   onOpen: (id: number) => void;
   onClosed: (id: number) => void;
   search: string;
+  /** what to say when the current filter has no chats */
+  emptyText?: string;
 };
 
-const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, myId, archived, liveRooms, onOpen, onClosed, search }) => {
+const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, myId, archived, liveRooms, onOpen, onClosed, search, emptyText }) => {
   const [markRead] = useMarkChatReadMutation();
   const [markUnread] = useMarkChatUnreadMutation();
   const [archive] = useArchiveChatMutation();
@@ -75,7 +77,7 @@ const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, m
       <div className="hdchat-list-empty">
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={search ? "No chats match that search" : archived ? "No archived chats" : "No chats yet. Start one with the buttons above."}
+          description={search ? "No chats match that search" : emptyText || (archived ? "No archived chats" : "No chats yet. Start one with the New button above.")}
         />
       </div>
     );

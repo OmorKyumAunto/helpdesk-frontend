@@ -9,9 +9,10 @@ import ChatAvatar from "./components/ChatAvatar";
 import ChatPage from "./pages/ChatPage";
 import "./chatPanel.css";
 
-/* The messenger inside the app: a round button beside the AI Assistant capsule (bottom right)
-   that opens the chat in a floating window over the current page.
-   Anything can open it with openChatPanel() (e.g. the header's Messenger button). */
+/* The messenger inside the app: a round button in the bottom-right corner, after the AI Assistant
+   capsule (which moves left to make room, see --chat-dock-space in chatPanel.css), that opens the
+   chat in a floating window over the current page. A click anywhere outside the window closes it.
+   Anything can open it with openChatPanel(). */
 
 const OPEN_EVENT = "hdchat:open";
 
@@ -21,12 +22,22 @@ export const openChatPanel = (conversationId?: number) =>
 
 type Preview = { message: IChatMessage; at: number };
 
+// clicks on these don't close the window: the button itself, the message preview, the call cards,
+// and antd pop-ups that aren't part of the messenger (e.g. a page dialog or a toast)
+// Esc closes these first (a dialog, a menu, the chat details pane), not the window
+const OPEN_LAYERS =
+  ".ant-modal-wrap:not([style*='display: none']), .ant-drawer-open, .ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden), .hdchat-info";
+const KEEP_OPEN = ".hdchat-launcher, .hdchat-preview, .callcard, .vstage, .hdcall-devices, .ant-modal-root, .ant-message, .ant-notification, .ant-image-preview-root";
+
 const ChatPanel: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<{ id: number; at: number } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
+  // set by any pointer-down inside the window, including its menus and dialogs: React passes
+  // those through portals to the window's handler, so they count as inside
+  const pressedInside = useRef<Event | null>(null);
   const { data: unreadRes } = useGetChatUnreadQuery();
   const { data: meRes } = useGetChatMeQuery();
   const unread = unreadRes?.data?.unread_conversations || 0;
@@ -61,18 +72,37 @@ const ChatPanel: React.FC = () => {
     };
   }, []);
 
+  // the AI Assistant capsule makes room for the button (see chatPanel.css)
+  useEffect(() => {
+    document.documentElement.classList.add("hdchat-has-launcher");
+    return () => document.documentElement.classList.remove("hdchat-has-launcher");
+  }, []);
+
+  // a click outside the window closes it
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (pressedInside.current === e) return;
+      const target = e.target;
+      if (!(target instanceof Element) || !target.isConnected || target.closest(KEEP_OPEN)) return;
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
   // lets the page step aside on small screens while the messenger is open (see chatPanel.css)
   useEffect(() => {
     document.body.classList.toggle("hdchat-panel-open", open);
     return () => document.body.classList.remove("hdchat-panel-open");
   }, [open]);
 
-  // Esc closes the window (but not while one of its dialogs is open)
+  // Esc closes the window (but not while one of its dialogs, menus or the chat details pane is open)
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector(".ant-modal-wrap:not([style*='display: none']), .ant-drawer-open")) return;
+      if (document.querySelector(OPEN_LAYERS)) return;
       setOpen(false);
     };
     window.addEventListener("keydown", onKey);
@@ -91,6 +121,9 @@ const ChatPanel: React.FC = () => {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 18, scale: 0.97, transition: { duration: 0.16 } }}
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
+            onPointerDownCapture={(e) => {
+              pressedInside.current = e.nativeEvent;
+            }}
           >
             <ChatPage embedded openConversation={target} onClose={() => setOpen(false)} />
           </motion.div>

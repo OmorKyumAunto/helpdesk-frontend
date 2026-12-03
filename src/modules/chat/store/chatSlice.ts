@@ -111,7 +111,11 @@ const chatSlice = createSlice({
     clearTypingFor: (s, a: PayloadAction<{ conversation_id: number; user_id: number }>) => {
       delete s.typingByConv[a.payload.conversation_id]?.[a.payload.user_id];
     },
-    setPresence: (s, a: PayloadAction<{ online: number[]; last_seen?: Record<number, string | null> }>) => {
+    /** the server's answer to presence:query; everyone asked who isn't online is offline */
+    setPresence: (s, a: PayloadAction<{ online: number[]; last_seen?: Record<number, string | null>; asked?: number[] }>) => {
+      (a.payload.asked || []).forEach((id) => {
+        s.onlineMap[id] = false;
+      });
       a.payload.online.forEach((id) => {
         s.onlineMap[id] = true;
       });

@@ -4,6 +4,7 @@ import { Check, Search } from "lucide-react";
 import { useLazyGetChatContactsQuery } from "../api/chatEndPoints";
 import { IChatPerson } from "../types/chatTypes";
 import ChatAvatar from "./ChatAvatar";
+import { usePresence } from "../hooks/usePresence";
 
 /* Searchable people list. Single mode calls onPick on click; multi mode toggles a selection.
    IT staff come first in the results. */
@@ -32,6 +33,7 @@ const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle,
   }, [search, fetchContacts]);
 
   const people = (data?.data || []).filter((p) => !exclude.includes(p.id));
+  usePresence(people.map((p) => p.id));
   const isSelected = (id: number) => selected.some((p) => p.id === id);
 
   return (
@@ -40,7 +42,7 @@ const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle,
         allowClear
         autoFocus={autoFocus}
         prefix={<Search size={15} className="hdchat-muted" />}
-        placeholder="Search by name, ID, designation or unit"
+        placeholder="Search by name, ID, designation or email"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         className="hdchat-picker-search"
@@ -69,7 +71,7 @@ const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle,
                     {p.role_id && ROLE_TAG[p.role_id] && <em className="hdchat-role">{ROLE_TAG[p.role_id]}</em>}
                   </span>
                   <span className="hdchat-person-sub">
-                    {[p.designation, p.unit_name || p.department, p.employee_id].filter(Boolean).join(" · ")}
+                    {[p.designation, p.email, p.employee_id].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 {mode === "multi" && <span className={`hdchat-check${chosen ? " is-on" : ""}`}>{chosen && <Check size={13} strokeWidth={3} />}</span>}

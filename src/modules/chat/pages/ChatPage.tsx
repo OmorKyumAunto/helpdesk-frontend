@@ -1,22 +1,33 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Tooltip, message as toast } from "antd";
-import { Archive, ArrowLeft, MessageCirclePlus, MessagesSquare, Search, Users, WifiOff, X } from "lucide-react";
+import { MessageCirclePlus, MessagesSquare, Search, Users, WifiOff, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
 import {
-  useGetChatConversationQuery,
   useGetChatInboxQuery,
   useGetChatMeQuery,
+  useGetChatUnreadQuery,
   useOpenDirectChatMutation,
 } from "../api/chatEndPoints";
 import { forgetConversation, setActiveConversation } from "../store/chatSlice";
-import { useCall } from "../../calls/CallProvider";
 import { useGroupCall } from "../../calls/GroupCallProvider";
+import { usePresence } from "../hooks/usePresence";
 import ConversationList from "../components/ConversationList";
 import ConversationView from "../components/ConversationView";
 import NewChatModal from "../components/NewChatModal";
-import ChatInfoDrawer from "../components/ChatInfoDrawer";
 import "../chat.css";
+
+// lists whose scrollbar shows only while they scroll (see chat.css)
+const SCROLLERS = ".hdchat-list, .hdchat-scroll, .hdchat-info-body, .hdchat-picker-list, .hdchat-chips";
+const scrollTimers = new WeakMap<Element, number>();
+
+type Filter = "all" | "unread" | "groups" | "archived";
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "unread", label: "Unread" },
+  { key: "groups", label: "Groups" },
+  { key: "archived", label: "Archived" },
+];
 
 type Props = {
   /** inside the floating window (ChatPanel): the open chat is kept here, not in the page URL */
@@ -39,14 +50,29 @@ export default function ChatPage({ embedded = false, openConversation = null, on
   const { data: meRes } = useGetChatMeQuery();
   const myId = meRes?.data?.id ?? null;
   const connected = useAppSelector((s) => s.chat.connected);
-  const [archived, setArchived] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
+  const archived = filter === "archived";
+  const { data: unreadRes } = useGetChatUnreadQuery();
+  const unreadChats = unreadRes?.data?.unread_conversations || 0;
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState<"direct" | "group" | null>(null);
-  const [infoOpen, setInfoOpen] = useState(false);
+  const [root, setRoot] = useState<HTMLDivElement | null>(null); // the chat details card is centred over this
   const { data: inboxRes, isFetching } = useGetChatInboxQuery(archived ? { archived: true } : undefined);
   const [openDirect] = useOpenDirectChatMutation();
-  const call = useCall();
   const groupCall = useGroupCall();
+
+  // scrollbars stay hidden until a list is scrolled, and fade out shortly after it stops
+  useEffect(() => {
+    const onScroll = (e: Event) => {
+      const el = e.target;
+      if (!(el instanceof Element) || !el.matches(SCROLLERS)) return;
+      el.classList.add("is-scrolling");
+      window.clearTimeout(scrollTimers.get(el));
+      scrollTimers.set(el, window.setTimeout(() => el.classList.remove("is-scrolling"), 900));
+    };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, []);
 
   // the browser's back/forward buttons (full-screen tab only)
   useEffect(() => {
@@ -56,7 +82,6 @@ export default function ChatPage({ embedded = false, openConversation = null, on
   useEffect(() => {
     if (embedded && openConversation) setActiveId(openConversation.id);
   }, [embedded, openConversation]);
-  const { data: activeRes } = useGetChatConversationQuery(activeId as number, { skip: !activeId });
 
   useEffect(() => {
     dispatch(setActiveConversation(activeId));
@@ -66,7 +91,6 @@ export default function ChatPage({ embedded = false, openConversation = null, on
   }, [activeId, dispatch]);
 
   const open = (id: number | null) => {
-    setInfoOpen(false);
     setActiveId(id);
     if (embedded) return;
     const next = new URLSearchParams(params);
@@ -76,13 +100,21 @@ export default function ChatPage({ embedded = false, openConversation = null, on
   };
 
   const conversations = useMemo(() => {
-    const list = inboxRes?.data || [];
+    let list = inboxRes?.data || [];
+    if (filter === "unread") list = list.filter((c) => c.unread_count > 0 || c.marked_unread);
+    if (filter === "groups") list = list.filter((c) => c.type === "group");
     const q = search.trim().toLowerCase();
     if (!q) return list;
     return list.filter(
       (c) => c.title.toLowerCase().includes(q) || (c.other_user?.employee_id || "").toLowerCase().includes(q)
     );
-  }, [inboxRes, search]);
+  }, [inboxRes, search, filter]);
+
+  // who is online among the people in my chats (the dots on the list)
+  usePresence((inboxRes?.data || []).map((c) => c.other_user?.id));
+
+  const emptyText =
+    filter === "unread" ? "You're all caught up" : filter === "groups" ? "No groups yet. Make one with the group button above." : undefined;
 
   const messagePerson = async (userId: number) => {
     try {
@@ -93,15 +125,9 @@ export default function ChatPage({ embedded = false, openConversation = null, on
     }
   };
 
-  const callActive = () => {
-    const c = activeRes?.data;
-    if (!c || c.type !== "direct") return;
-    call?.startCall({ conversationId: c.id, peerName: c.title });
-  };
-
   return (
     <div className="hdchat-host">
-    <div className={`hdchat${activeId ? " has-active" : ""}${embedded ? " is-embedded" : ""}`}>
+    <div ref={setRoot} className={`hdchat${activeId ? " has-active" : ""}${embedded ? " is-embedded" : ""}`}>
       <aside className="hdchat-side" aria-label="Chats">
         <label className="hdchat-search">
           <Search size={18} aria-hidden="true" />
@@ -109,38 +135,42 @@ export default function ChatPage({ embedded = false, openConversation = null, on
         </label>
         <div className="hdchat-side-card">
           <div className="hdchat-side-title">
-            {archived && (
-              <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => setArchived(false)} aria-label="Back to chats">
-                <ArrowLeft size={18} />
-              </button>
-            )}
-            <h1>{archived ? "Archived" : "Messages"}</h1>
+            <h1>Messages</h1>
             <div className="hdchat-side-actions">
-              <Tooltip title="New chat">
-                <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => setModal("direct")} aria-label="New chat">
-                  <MessageCirclePlus size={18} />
+              <Tooltip title="Start a chat">
+                <button type="button" className="hdchat-new" onClick={() => setModal("direct")} aria-label="New chat">
+                  <MessageCirclePlus size={16} />
+                  <span>New</span>
                 </button>
               </Tooltip>
               <Tooltip title="New group">
-                <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => setModal("group")} aria-label="New group">
-                  <Users size={18} />
+                <button type="button" className="hdchat-icon-btn hdchat-round hdchat-soft" onClick={() => setModal("group")} aria-label="New group">
+                  <Users size={17} />
                 </button>
               </Tooltip>
-              {!archived && (
-                <Tooltip title="Archived chats">
-                  <button type="button" className="hdchat-icon-btn hdchat-round" onClick={() => setArchived(true)} aria-label="Archived chats">
-                    <Archive size={17} />
-                  </button>
-                </Tooltip>
-              )}
               {onClose && (
                 <Tooltip title="Close">
-                  <button type="button" className="hdchat-icon-btn hdchat-round" onClick={onClose} aria-label="Close messages">
-                    <X size={18} />
+                  <button type="button" className="hdchat-icon-btn hdchat-round hdchat-soft hdchat-close" onClick={onClose} aria-label="Close messages">
+                    <X size={17} />
                   </button>
                 </Tooltip>
               )}
             </div>
+          </div>
+          <div className="hdchat-filters" role="tablist" aria-label="Show chats">
+            {FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                role="tab"
+                aria-selected={filter === f.key}
+                className={`hdchat-filter${filter === f.key ? " is-on" : ""}`}
+                onClick={() => setFilter(f.key)}
+              >
+                {f.label}
+                {f.key === "unread" && unreadChats > 0 && <em>{unreadChats > 99 ? "99+" : unreadChats}</em>}
+              </button>
+            ))}
           </div>
           {!connected && (
             <div className="hdchat-offline" role="status">
@@ -160,6 +190,7 @@ export default function ChatPage({ embedded = false, openConversation = null, on
             if (id === activeId) open(null);
           }}
           search={search}
+          emptyText={emptyText}
         />
         </div>
       </aside>
@@ -171,7 +202,9 @@ export default function ChatPage({ embedded = false, openConversation = null, on
             conversationId={activeId}
             myId={myId}
             onBack={() => open(null)}
-            onOpenInfo={() => setInfoOpen(true)}
+            onMessagePerson={messagePerson}
+            overlayRoot={root}
+            preview={(inboxRes?.data || []).find((c) => c.id === activeId)}
           />
         ) : (
           <div className="hdchat-welcome">
@@ -193,18 +226,6 @@ export default function ChatPage({ embedded = false, openConversation = null, on
       </main>
 
       <NewChatModal open={!!modal} mode={modal || "direct"} onClose={() => setModal(null)} onOpened={(id) => open(id)} />
-      <ChatInfoDrawer
-        open={infoOpen && !!activeRes?.data}
-        onClose={() => setInfoOpen(false)}
-        conversation={activeRes?.data}
-        myId={myId}
-        onLeft={() => setInfoOpen(false)}
-        onCall={() => {
-          setInfoOpen(false);
-          callActive();
-        }}
-        onMessagePerson={messagePerson}
-      />
     </div>
     </div>
   );

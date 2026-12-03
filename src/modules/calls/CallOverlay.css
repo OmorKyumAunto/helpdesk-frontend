@@ -306,12 +306,16 @@
 }
 .cv-callbtn.ant-btn:not(:disabled):hover { transform: scale(1.08) rotate(-12deg); border-color: #b9dccb !important; background: #eef7f2 !important; color: #2f7a5f !important; }
 
-/* ── Video call stage: a floating window (top right) that can go full screen ── */
+/* ── Video call stage: a floating window that opens in the middle of the screen, can be dragged
+   anywhere (DraggableStage) and can go full screen ── */
 .vstage {
   position: fixed;
-  top: 72px;
-  right: 24px;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%; /* centred; the drag offset is added on top (transform) */
   z-index: 1300;
+  user-select: none;
+  touch-action: none;
   width: min(720px, calc(100vw - 48px));
   aspect-ratio: 16 / 10;
   border-radius: 26px;
@@ -321,8 +325,12 @@
   color: #fff;
   font-family: var(--font-text, inherit);
 }
+.vstage.is-draggable { cursor: grab; }
+.vstage.is-dragging { cursor: grabbing; }
+.vstage img { -webkit-user-drag: none; pointer-events: none; }
+
 .vstage.is-full {
-  top: 0; right: 0; left: 0; bottom: 0;
+  top: 0; right: 0; left: 0; bottom: 0; translate: none;
   width: 100%; height: var(--app-vh, 100vh);
   aspect-ratio: auto; border-radius: 0;
 }
@@ -377,7 +385,7 @@
 .vstage-btn.is-hangup:hover { background: #dc2626; }
 
 @media (max-width: 640px), (max-height: 600px) {
-  .vstage { top: 0; right: 0; left: 0; bottom: 0; width: 100%; height: var(--app-vh, 100vh); aspect-ratio: auto; border-radius: 0; }
+  .vstage { top: 0; right: 0; left: 0; bottom: 0; translate: none; width: 100%; height: var(--app-vh, 100vh); aspect-ratio: auto; border-radius: 0; }
   .vstage-remote { object-fit: cover; }
   .vstage-local { width: 32%; bottom: 96px; }
 }
@@ -393,3 +401,39 @@
 .gstage-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .gstage-avatar { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .gstage-label { position: absolute; left: 10px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: rgba(10, 17, 20, 0.55); font-size: 12px; color: #fff; }
+
+/* ── Microphone / camera / speaker menu (DeviceMenu), above every call window ── */
+.hdcall-devices .ant-popover-inner {
+  padding: 8px;
+  border-radius: 18px;
+  background: rgba(20, 28, 32, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+}
+.hdcall-devices-body { width: min(340px, calc(100vw - 32px)); max-height: min(60vh, 460px); overflow-y: auto; scrollbar-width: thin; }
+.hdcall-devices-section + .hdcall-devices-section { margin-top: 4px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.hdcall-devices-section h4 {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0; padding: 8px 10px 6px;
+  font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.55);
+}
+.hdcall-device {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; border: 0; border-radius: 12px;
+  background: transparent; color: rgba(255, 255, 255, 0.88);
+  font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+  transition: background 0.12s;
+}
+.hdcall-device:hover { background: rgba(255, 255, 255, 0.08); }
+.hdcall-device:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.hdcall-device.is-on { color: #fff; background: rgba(74, 222, 128, 0.12); }
+.hdcall-device-check {
+  width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.3); color: #0f1a1e;
+}
+.hdcall-device.is-on .hdcall-device-check { background: #4ade80; border-color: #4ade80; }
+.hdcall-device-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hdcall-devices-empty { margin: 0; padding: 6px 10px 10px; font-size: 13px; color: rgba(255, 255, 255, 0.5); }

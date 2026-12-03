@@ -1,7 +1,7 @@
 import React from "react";
 import { Dropdown, Tooltip, message as toast } from "antd";
 import type { MenuProps } from "antd";
-import { Check, CheckCheck, Clock3, MoreVertical, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, Users, Video } from "lucide-react";
+import { Check, CheckCheck, Clock3, MoreVertical, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, Users, Video } from "lucide-react";
 import { ICallMeta, IChatMessage } from "../types/chatTypes";
 import { callLabel, durationText, timeOf } from "../utils/format";
 import ChatAvatar from "./ChatAvatar";
@@ -72,9 +72,16 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, o
             </span>
           </span>
           {onCallBack && (
-            <button type="button" className="hdchat-call-back" onClick={onCallBack}>
-              {meta.call_type === "group" ? "Call" : "Call back"}
-            </button>
+            <Tooltip title={meta.call_type === "group" ? "Call the group" : "Call back"}>
+              <button
+                type="button"
+                className="hdchat-call-back"
+                onClick={onCallBack}
+                aria-label={meta.call_type === "group" ? "Call the group" : meta.media === "video" ? "Video call back" : "Call back"}
+              >
+                {meta.media === "video" ? <Video size={16} /> : <Phone size={15} />}
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>

@@ -56,6 +56,68 @@ const loadNoiseModel = () => {
 };
 
 const releases = new WeakMap<MediaStream, () => void>();
+const micDevices = new WeakMap<MediaStream, string>(); // the microphone a call stream comes from
+
+/* ── Choosing the microphone, camera and speaker ──
+   Like Meet: when a computer has several, the person picks one during a call. The choice is
+   remembered on this browser and used for the next calls. */
+
+export type DeviceKind = "audioinput" | "videoinput" | "audiooutput";
+export type DeviceChoice = Record<DeviceKind, string>;
+
+const PREF_KEY: Record<DeviceKind, string> = { audioinput: "hdcall.mic", videoinput: "hdcall.camera", audiooutput: "hdcall.speaker" };
+
+export const preferredDevice = (kind: DeviceKind) => {
+  try {
+    return localStorage.getItem(PREF_KEY[kind]) || "";
+  } catch {
+    return "";
+  }
+};
+
+export const rememberDevice = (kind: DeviceKind, deviceId: string) => {
+  try {
+    if (deviceId) localStorage.setItem(PREF_KEY[kind], deviceId);
+    else localStorage.removeItem(PREF_KEY[kind]);
+  } catch {
+    // private mode: the choice lasts for this call only
+  }
+};
+
+export const preferredDevices = (): DeviceChoice => ({
+  audioinput: preferredDevice("audioinput"),
+  videoinput: preferredDevice("videoinput"),
+  audiooutput: preferredDevice("audiooutput"),
+});
+
+/** The microphones, cameras and speakers on this computer (names appear once a call has asked for access). */
+export const listDevices = async (): Promise<Record<DeviceKind, MediaDeviceInfo[]>> => {
+  const all = navigator.mediaDevices?.enumerateDevices ? await navigator.mediaDevices.enumerateDevices() : [];
+  const of = (kind: DeviceKind) => all.filter((d) => d.kind === kind && d.deviceId);
+  return { audioinput: of("audioinput"), videoinput: of("videoinput"), audiooutput: of("audiooutput") };
+};
+
+/** Browsers that can send sound to a chosen speaker (Chrome, Edge). */
+export const canPickSpeaker = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
+
+/** Plays an element's sound through the chosen speaker ("" = the system default). */
+export const playThrough = async (el: HTMLMediaElement | null | undefined, deviceId: string) => {
+  if (!el || !canPickSpeaker) return;
+  try {
+    await (el as HTMLMediaElement & { setSinkId: (id: string) => Promise<void> }).setSinkId(deviceId || "");
+  } catch {
+    // the speaker was unplugged: the default one plays
+  }
+};
+
+/** The microphone a stream from getMicrophone comes from. */
+export const micDeviceOf = (stream: MediaStream | null | undefined) => (stream ? micDevices.get(stream) || "" : "");
+
+/** A device that was chosen before but is gone (unplugged): try again with the default one. */
+const isMissingDevice = (e: unknown) => {
+  const name = (e as { name?: string })?.name;
+  return name === "OverconstrainedError" || name === "NotFoundError" || name === "NotReadableError";
+};
 
 /** Stops a microphone from getMicrophone, including its clean-up chain. */
 export const releaseMicrophone = (stream: MediaStream | null | undefined) => {
@@ -105,27 +167,37 @@ const enhanceVoice = async (raw: MediaStream, model: ArrayBuffer | null): Promis
   }
 };
 
-/** The microphone for a call, cleaned up for speech. Stop it with releaseMicrophone. */
-export const getMicrophone = async (): Promise<MediaStream> => {
+/** The microphone for a call (the chosen one, else the default), cleaned up for speech.
+    Stop it with releaseMicrophone. */
+export const getMicrophone = async (deviceId: string = preferredDevice("audioinput")): Promise<MediaStream> => {
   const model = await loadNoiseModel();
-  const raw = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: !model, // RNNoise does this job better
-      autoGainControl: true,
-      channelCount: { ideal: 1 },
-      sampleRate: { ideal: 48000 },
-    },
-    video: false,
+  const constraints = (id: string): MediaTrackConstraints => ({
+    ...(id ? { deviceId: { exact: id } } : {}),
+    echoCancellation: true,
+    noiseSuppression: !model, // RNNoise does this job better
+    autoGainControl: true,
+    channelCount: { ideal: 1 },
+    sampleRate: { ideal: 48000 },
   });
+  let raw: MediaStream;
+  try {
+    raw = await navigator.mediaDevices.getUserMedia({ audio: constraints(deviceId), video: false });
+  } catch (e) {
+    if (!deviceId || !isMissingDevice(e)) throw e;
+    raw = await navigator.mediaDevices.getUserMedia({ audio: constraints(""), video: false });
+  }
+  const used = raw.getAudioTracks()[0]?.getSettings().deviceId || "";
   raw.getAudioTracks().forEach((t) => {
     t.contentHint = "speech";
   });
+  let out = raw;
   try {
-    return await enhanceVoice(raw, model);
+    out = await enhanceVoice(raw, model);
   } catch {
-    return raw;
+    out = raw;
   }
+  micDevices.set(out, used);
+  return out;
 };
 
 /** A slightly deeper playout buffer for incoming voice: absorbs Wi-Fi hiccups so words don't break
@@ -268,14 +340,33 @@ export const createLevelMeter = () => {
 const VIDEO_1TO1: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
 const VIDEO_GROUP: MediaTrackConstraints = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 24 } };
 
-/** The camera for a call (front camera on phones). Stop the track when the camera goes off. */
-export const getCamera = async (group = false, facingMode: "user" | "environment" = "user"): Promise<MediaStreamTrack> => {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { ...(group ? VIDEO_GROUP : VIDEO_1TO1), facingMode }, audio: false });
+/** The camera for a call: the chosen one, else the default (front camera on phones).
+    Stop the track when the camera goes off. */
+export const getCamera = async (
+  group = false,
+  facingMode: "user" | "environment" = "user",
+  deviceId: string = preferredDevice("videoinput"),
+): Promise<MediaStreamTrack> => {
+  const quality = group ? VIDEO_GROUP : VIDEO_1TO1;
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: deviceId ? { ...quality, deviceId: { exact: deviceId } } : { ...quality, facingMode },
+      audio: false,
+    });
+  } catch (e) {
+    if (!deviceId || !isMissingDevice(e)) throw e;
+    stream = await navigator.mediaDevices.getUserMedia({ video: { ...quality, facingMode }, audio: false });
+  }
   const track = stream.getVideoTracks()[0];
   if (!track) throw new Error("no camera");
   track.contentHint = "motion";
   return track;
 };
+
+/** The audio channel's sender of a connection (for switching microphones without reconnecting). */
+export const audioSender = (pc: RTCPeerConnection) =>
+  pc.getTransceivers().find((t) => t.receiver.track?.kind === "audio" && t.currentDirection !== "stopped")?.sender || null;
 
 /** The video channel of a connection, if it has one. */
 export const videoTransceiver = (pc: RTCPeerConnection) =>

@@ -88,21 +88,6 @@ export default function AIAssistantDock() {
 
   const dockVisible = !hideDock && !openBox && !minimized && !maximized;
 
-  // Room the capsule takes at the bottom right right now, so the messenger button
-  // (modules/chat/ChatPanel) can sit just to its left and move with it.
-  useEffect(() => {
-    const root = document.documentElement;
-    const minPill = openBox && minimized && !maximized && !hideByRoute;
-    const space = dockVisible ? (hovered ? hoveredWidth : idleWidth) + 12 : minPill ? 232 : 0;
-    root.style.setProperty("--ai-dock-space", `${space}px`);
-  }, [dockVisible, hovered, hoveredWidth, idleWidth, openBox, minimized, maximized, hideByRoute]);
-  useEffect(
-    () => () => {
-      document.documentElement.style.removeProperty("--ai-dock-space");
-    },
-    [],
-  );
-
   const activeMinLabel =
     openBox === "ticket" ? "Ticket Assistant" : "AI Assistant";
   const activeMinIcon =
@@ -115,9 +100,10 @@ export default function AIAssistantDock() {
   return (
     <>
       <style>{`
+        /* --chat-dock-space: room for the messenger button in the corner (modules/chat/chatPanel.css) */
         .dbl-dock {
           position: fixed;
-          right: 18px;
+          right: calc(18px + var(--chat-dock-space, 0px));
           bottom: 28px;
           z-index: 2500;
         }
@@ -198,7 +184,7 @@ export default function AIAssistantDock() {
 
         .dbl-min-pill {
           position: fixed;
-          right: 18px;
+          right: calc(18px + var(--chat-dock-space, 0px));
           bottom: 18px;
           height: 56px;
           padding: 0 18px;
