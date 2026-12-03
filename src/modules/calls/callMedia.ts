@@ -406,3 +406,50 @@ export const tuneVideoSender = async (sender: RTCRtpSender | undefined | null, g
     // the browser's own limits apply
   }
 };
+
+/* ── Screen sharing ──
+   The shared screen goes out on the call's video channel in place of the camera (replaceTrack, no
+   reconnecting), and the other side is told with call:signal { type: 'media', video, screen }. */
+
+/** Desktop browsers can share a screen; phones' browsers can't. */
+export const canShareScreen = () => typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
+
+/** Asks which screen, window or tab to share (the browser's own picker is the permission), and
+    returns its video track, tuned to keep text sharp. The messenger's own tab is left out of the list. */
+export const getScreen = async () => {
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: { ideal: 15, max: 30 }, width: { max: 1920 }, height: { max: 1080 } },
+    audio: false,
+    selfBrowserSurface: "exclude",
+    surfaceSwitching: "include",
+  } as DisplayMediaStreamOptions);
+  const track = stream.getVideoTracks()[0];
+  if (!track) throw new Error("no screen");
+  track.contentHint = "detail";
+  return track;
+};
+
+/** What to tell the person when sharing didn't start; null when they just closed the picker. */
+export const screenShareError = (e: unknown) => {
+  const err = e as { name?: string; message?: string };
+  if (err?.name === "NotAllowedError" && /system/i.test(err.message || "")) {
+    return "Your computer blocked screen sharing. Allow screen recording for this browser in the system settings.";
+  }
+  if (err?.name === "NotAllowedError" || err?.name === "AbortError") return null;
+  return "Couldn't share your screen.";
+};
+
+/** A shared screen: sharp text matters more than smooth motion. */
+export const tuneScreenSender = async (sender: RTCRtpSender | undefined | null, group = false) => {
+  if (!sender || !sender.track) return;
+  try {
+    const p = sender.getParameters();
+    if (!p.encodings || !p.encodings.length) return;
+    p.encodings[0].maxBitrate = group ? 1_200_000 : 2_500_000;
+    p.encodings[0].maxFramerate = 15;
+    (p as unknown as { degradationPreference?: string }).degradationPreference = "maintain-resolution";
+    await sender.setParameters(p);
+  } catch {
+    // the browser's own limits apply
+  }
+};

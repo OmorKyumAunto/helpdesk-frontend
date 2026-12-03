@@ -109,6 +109,9 @@
 .callcard-btn.is-mute { background: rgba(255, 255, 255, 0.12); color: #fff; }
 .callcard-btn.is-mute:hover { background: rgba(255, 255, 255, 0.2); }
 .callcard-btn.is-mute.is-on { background: #fff; color: #14161f; }
+.callcard-btn.is-mute.is-sharing { background: #2563eb; color: #fff; box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.7); }
+.callcard-btn.is-mute.is-sharing:hover { background: #1d4ed8; }
+.callcard-mini-share { flex: none; color: #93c5fd; }
 
 .callcard.is-ended { padding-right: 18px; }
 .callcard.is-ended .callcard-status { color: rgba(255, 255, 255, 0.78); font-weight: 500; }
@@ -306,8 +309,9 @@
 }
 .cv-callbtn.ant-btn:not(:disabled):hover { transform: scale(1.08) rotate(-12deg); border-color: #b9dccb !important; background: #eef7f2 !important; color: #2f7a5f !important; }
 
-/* ── Video call stage: a floating window that opens in the middle of the screen, can be dragged
-   anywhere (DraggableStage) and can go full screen ── */
+/* ── Video call window: a floating pane of dark frosted glass that opens in the middle of the screen,
+   can be dragged anywhere (DraggableStage) and can go full screen. The name, the controls and the
+   labels float over the picture on their own glass. ── */
 .vstage {
   position: fixed;
   left: 50%;
@@ -316,12 +320,19 @@
   z-index: 1300;
   user-select: none;
   touch-action: none;
-  width: min(720px, calc(100vw - 48px));
+  width: min(760px, calc(100vw - 48px));
   aspect-ratio: 16 / 10;
-  border-radius: 26px;
+  border-radius: 28px;
   overflow: hidden;
-  background: radial-gradient(120% 120% at 30% 20%, #1f2f35 0%, #0f1a1e 60%, #0a1114 100%);
-  box-shadow: 0 30px 80px rgba(10, 17, 20, 0.45), 0 4px 14px rgba(10, 17, 20, 0.25);
+  isolation: isolate;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background:
+    radial-gradient(90% 70% at 18% 0%, rgba(59, 130, 246, 0.22), transparent 60%),
+    radial-gradient(80% 70% at 100% 100%, rgba(16, 185, 129, 0.18), transparent 60%),
+    rgba(10, 16, 22, 0.78);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  backdrop-filter: blur(26px) saturate(170%);
+  box-shadow: 0 40px 100px rgba(4, 10, 16, 0.5), 0 8px 24px rgba(4, 10, 16, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   color: #fff;
   font-family: var(--font-text, inherit);
 }
@@ -332,75 +343,197 @@
 .vstage.is-full {
   top: 0; right: 0; left: 0; bottom: 0; translate: none;
   width: 100%; height: var(--app-vh, 100vh);
-  aspect-ratio: auto; border-radius: 0;
+  aspect-ratio: auto; border-radius: 0; border: 0;
 }
 .vstage-remote {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover; background: #0a1114;
+  object-fit: cover; background: #060b10;
 }
-.vstage.is-full .vstage-remote { object-fit: contain; }
+.vstage.is-full .vstage-remote,
+.vstage-remote.is-screen { object-fit: contain; background: #04080c; }
+
+/* no picture: their face large on a soft glow */
 .vstage-placeholder {
   position: absolute; inset: 0;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
-  color: rgba(255, 255, 255, 0.7); font-size: 13px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  color: rgba(255, 255, 255, 0.72); font-size: 13px;
 }
-.vstage-top {
-  position: absolute; top: 0; left: 0; right: 0;
-  padding: 16px 20px 28px;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.45), transparent);
+.vstage-placeholder::before {
+  content: "";
+  position: absolute;
+  width: 46%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(110, 231, 168, 0.18), rgba(59, 130, 246, 0.1) 45%, transparent 70%);
+  filter: blur(8px);
   pointer-events: none;
 }
-.vstage-name { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4); }
-.vstage-status { font-size: 12.5px; color: rgba(255, 255, 255, 0.75); }
+.vstage-placeholder > span:not(.vstage-av) {
+  position: relative;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* name and status: a glass label in the top-left corner */
+.vstage-top {
+  position: absolute; top: 14px; left: 14px; z-index: 2;
+  max-width: calc(100% - 92px);
+  padding: 9px 16px 10px;
+  border-radius: 18px;
+  background: rgba(14, 20, 26, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+.vstage-name {
+  font-size: 15.5px; font-weight: 600; letter-spacing: -0.01em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.vstage-status { font-size: 12px; color: rgba(255, 255, 255, 0.72); font-variant-numeric: tabular-nums; }
 .vstage-status.is-live::before {
   content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-  background: #4ade80; margin-right: 6px; vertical-align: 1px;
+  background: #4ade80; box-shadow: 0 0 8px rgba(74, 222, 128, 0.8); margin-right: 6px; vertical-align: 1px;
 }
+
+/* my picture (or the screen I share): a small glass-framed window */
 .vstage-local {
-  position: absolute; right: 14px; bottom: 84px;
-  width: 26%; max-width: 220px; aspect-ratio: 4 / 3;
-  object-fit: cover; border-radius: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-  background: #111;
+  position: absolute; right: 16px; bottom: 92px; z-index: 2;
+  width: 25%; max-width: 220px; aspect-ratio: 4 / 3;
+  object-fit: cover; border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+  background: #0b1116;
 }
+.vstage-local.is-screen { object-fit: contain; background: #04080c; }
 .vstage-local.is-mirror, .gstage-tile video.is-mirror { transform: scaleX(-1); }
+
+/* the controls: a floating glass dock of round buttons, in three groups (talk · camera · screen |
+   settings · full screen | hang up) */
 .vstage-controls {
-  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
-  display: flex; gap: 10px; padding: 8px;
-  border-radius: 999px; background: rgba(15, 20, 23, 0.42);
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  position: absolute; left: 50%; bottom: 16px; z-index: 3; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)), rgba(14, 20, 26, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
+.vstage-sep { flex: none; width: 1px; height: 28px; margin: 0 2px; background: rgba(255, 255, 255, 0.16); }
 .vstage-btn {
-  width: 52px; height: 52px; border-radius: 18px; border: 0;
+  position: relative;
+  width: 48px; height: 48px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   display: inline-flex; align-items: center; justify-content: center;
-  background: rgba(255, 255, 255, 0.16); color: #fff; cursor: pointer;
-  transition: background 0.15s, transform 0.15s;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.07));
+  color: #fff; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 12px rgba(0, 0, 0, 0.18);
+  transition: background 0.18s, border-color 0.18s, box-shadow 0.18s, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.vstage-btn:hover { background: rgba(255, 255, 255, 0.26); }
+.vstage-btn:hover {
+  transform: translateY(-2px);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.12));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px rgba(0, 0, 0, 0.26);
+}
 .vstage-btn:active { transform: scale(0.94); }
-.vstage-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.vstage-btn.is-on { background: #fff; color: #0f1a1e; }
-.vstage-btn.is-hangup { background: #ef4444; }
-.vstage-btn.is-hangup:hover { background: #dc2626; }
+.vstage-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.vstage-btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+/* a menu open from this button */
+.vstage-btn.is-on { background: rgba(255, 255, 255, 0.32); border-color: rgba(255, 255, 255, 0.3); }
+/* microphone or camera off: soft red, so "off" reads at a glance */
+.vstage-btn.is-off { background: rgba(239, 68, 68, 0.24); border-color: rgba(248, 113, 113, 0.6); color: #fecaca; box-shadow: none; }
+.vstage-btn.is-off:hover { background: rgba(239, 68, 68, 0.34); }
+.vstage-btn.is-sharing {
+  background: linear-gradient(180deg, #3b82f6, #1d4ed8); border-color: rgba(147, 197, 253, 0.5);
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.vstage-btn.is-hangup {
+  width: 68px; border-radius: 999px;
+  background: linear-gradient(180deg, #f87171, #dc2626); border-color: rgba(254, 202, 202, 0.35);
+  box-shadow: 0 8px 22px rgba(220, 38, 38, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.vstage-btn.is-hangup:hover { background: linear-gradient(180deg, #ef4444, #b91c1c); }
+/* tooltips (data-tip) */
+.vstage-btn[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute; bottom: calc(100% + 12px); left: 50%;
+  transform: translate(-50%, 4px);
+  padding: 5px 10px; border-radius: 9px;
+  background: rgba(8, 12, 16, 0.88); border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #fff; font-size: 12px; font-weight: 500; white-space: nowrap;
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.15s, transform 0.15s;
+}
+.vstage-btn[data-tip]:hover::after,
+.vstage-btn[data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
+
+/* screen sharing: a glass note above the controls */
+.vstage-chip {
+  position: absolute; left: 50%; bottom: 90px; z-index: 3; transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 32px);
+  padding: 7px 8px 7px 14px; border-radius: 999px;
+  background: rgba(14, 20, 26, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  font-size: 12.5px; font-weight: 500; white-space: nowrap;
+}
+.vstage-chip:not(.is-me) { padding-right: 14px; }
+.vstage-chip svg { flex: none; color: #93c5fd; }
+.vstage-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* group window: the note sits in the free band at the top, clear of the tiles */
+.gstage .vstage-chip { top: 20px; bottom: auto; max-width: calc(100% - 340px); }
+.gstage .vstage-top { max-width: 30%; }
+.vstage-chip button {
+  margin-left: 4px; padding: 4px 12px; border: 0; border-radius: 999px;
+  background: #ef4444; color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.vstage-chip button:hover { background: #dc2626; }
 
 @media (max-width: 640px), (max-height: 600px) {
-  .vstage { top: 0; right: 0; left: 0; bottom: 0; translate: none; width: 100%; height: var(--app-vh, 100vh); aspect-ratio: auto; border-radius: 0; }
+  .vstage { top: 0; right: 0; left: 0; bottom: 0; translate: none; width: 100%; height: var(--app-vh, 100vh); aspect-ratio: auto; border-radius: 0; border: 0; }
   .vstage-remote { object-fit: cover; }
-  .vstage-local { width: 32%; bottom: 96px; }
+  .vstage-remote.is-screen { object-fit: contain; }
+  .vstage-local { width: 32%; bottom: 100px; }
+  .vstage-controls { gap: 8px; padding: 7px 8px; }
+  .vstage-btn { width: 46px; height: 46px; }
+  .vstage-btn.is-hangup { width: 58px; }
+  .vstage-sep, .vstage-btn[data-tip]::after { display: none; }
 }
 
-/* group video: a grid of tiles */
-.gstage { width: min(880px, calc(100vw - 48px)); aspect-ratio: 16 / 11; }
+/* group video: a grid of glass tiles */
+.gstage { width: min(900px, calc(100vw - 48px)); aspect-ratio: 16 / 11; }
 /* tiles share the space in equal rows, so they never overlap; an odd last tile spans the row */
-.gstage-grid { position: absolute; inset: 0; padding: 62px 12px 84px; display: grid; gap: 10px; grid-auto-rows: 1fr; }
+.gstage-grid { position: absolute; inset: 0; padding: 72px 14px 88px; display: grid; gap: 10px; grid-auto-rows: 1fr; }
 .gstage-grid.is-odd > .gstage-tile:last-child { grid-column: 1 / -1; }
-.gstage-tile { position: relative; overflow: hidden; border-radius: 20px; min-height: 0; background: #1b2a30; box-shadow: inset 0 0 0 2px transparent; transition: box-shadow 0.2s; }
-.gstage-tile.is-speaking { box-shadow: inset 0 0 0 3px #4ade80; }
+.gstage-tile {
+  position: relative; overflow: hidden; min-height: 0;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: box-shadow 0.2s, border-color 0.2s;
+}
+.gstage-tile.is-speaking { border-color: rgba(74, 222, 128, 0.9); box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.9), 0 0 26px rgba(74, 222, 128, 0.3); }
 .gstage-tile.is-failed { opacity: 0.6; }
 .gstage-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* a shared screen: the tile goes first and large, and shows the whole screen */
+.gstage-tile.is-screen { grid-column: 1 / -1; grid-row: span 3; background: #04080c; }
+.gstage-tile.is-screen video { object-fit: contain; }
 .gstage-avatar { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
-.gstage-label { position: absolute; left: 10px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: rgba(10, 17, 20, 0.55); font-size: 12px; color: #fff; }
+.gstage-label {
+  position: absolute; left: 10px; bottom: 9px;
+  display: inline-flex; align-items: center; gap: 5px; max-width: calc(100% - 20px);
+  padding: 4px 11px; border-radius: 999px;
+  background: rgba(14, 20, 26, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  font-size: 12px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* ── Microphone / camera / speaker menu (DeviceMenu), above every call window ── */
 .hdcall-devices .ant-popover-inner {
@@ -437,3 +570,114 @@
 .hdcall-device.is-on .hdcall-device-check { background: #4ade80; border-color: #4ade80; }
 .hdcall-device-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hdcall-devices-empty { margin: 0; padding: 6px 10px 10px; font-size: 13px; color: rgba(255, 255, 255, 0.5); }
+
+/* The pill can be dragged anywhere (usePillDrag): this wrapper carries the drag offset. */
+.callcard-drag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  pointer-events: none; /* only the pill itself takes clicks */
+}
+.callcard-drag .callcard,
+.callcard-drag .gcall-wrap { user-select: none; -webkit-user-select: none; touch-action: none; }
+.callcard-drag .callcard-who { cursor: grab; }
+.callcard-drag.is-dragging,
+.callcard-drag.is-dragging * { cursor: grabbing !important; }
+@media (max-width: 575.98px) {
+  .callcard-drag { width: 100%; }
+}
+
+/* ── Call sizes (useCallView.ts): minimise / expand on the pill, the small pill, and minimise on the
+   window. Ringing and "call ended" always show the full pill. ── */
+.callcard-win {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 2px;
+  padding-right: 8px;
+  border-right: 1px solid rgba(255, 255, 255, 0.12);
+}
+.callcard-winbtn {
+  all: unset;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.66);
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+.callcard-winbtn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.callcard-winbtn:focus-visible { outline: 2px solid rgba(110, 231, 168, 0.55); outline-offset: 2px; }
+
+/* minimised: the face (or two faces in a group), the time, and hang up; a click brings the pill back */
+.callcard.is-mini,
+.callcard.gcall.is-mini { min-width: 0; width: auto; gap: 6px; padding: 5px; }
+.callcard-restore {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding-right: 6px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.callcard-restore:focus-visible { outline: 2px solid rgba(110, 231, 168, 0.55); outline-offset: 2px; }
+.callcard-restore .callcard-av { width: 34px; height: 34px; }
+.callcard-restore .callcard-status { max-width: 130px; font-size: 13px; }
+.callcard-mini-muted { flex: none; color: #ff8a8f; }
+.callcard.is-mini .callcard-btn { width: 36px; height: 36px; }
+.callcard.is-mini .callcard-btn svg { width: 22px; height: 22px; }
+.gcall-av.is-mini { width: 30px; height: 30px; }
+
+/* the window: minimise (back to the pill) in the top-right corner, on glass */
+.vstage-win { position: absolute; top: 14px; right: 14px; z-index: 3; display: flex; gap: 6px; }
+.vstage-winbtn {
+  all: unset;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  background: rgba(14, 20, 26, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  color: #fff;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.vstage-winbtn:hover { background: rgba(14, 20, 26, 0.6); }
+.vstage-winbtn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* a voice call in the window: a soft ring around their face that follows their voice */
+.vstage-av { position: relative; display: grid; place-items: center; }
+.vstage-av .cv-avatar { position: relative; z-index: 1; }
+.vstage-level {
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  background: rgba(110, 231, 168, 0.22);
+  box-shadow: 0 0 30px rgba(110, 231, 168, 0.25);
+  transition: transform 0.08s linear;
+}
+
+@media (max-width: 575.98px) {
+  .callcard-win { padding-right: 4px; }
+  .callcard-winbtn { width: 28px; height: 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vstage-level { transition: none; }
+}
+
+/* A call that fills the screen (full screen, or any call window on a small screen): the AI Assistant
+   capsule and its chat, and the messenger button and its preview, step aside until it no longer does. */
+body.hdcall-fills-screen .dbl-dock,
+body.hdcall-fills-screen .dbl-min-pill,
+body.hdcall-fills-screen .dbl-chat,
+body.hdcall-fills-screen .dbl-chat-overlay,
+body.hdcall-fills-screen .hdchat-launcher,
+body.hdcall-fills-screen .hdchat-preview,
+body.hdcall-fills-screen .hdchat-heads { display: none !important; }

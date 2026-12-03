@@ -1,29 +1,53 @@
-/* The round messenger button in the bottom-right corner, and the floating chat window.
-   The button comes after the AI Assistant capsule: while it is on the page (ChatPanel puts
-   .hdchat-has-launcher on <html>) --chat-dock-space tells AIAssistantDock how far left to sit. */
-
-:root.hdchat-has-launcher { --chat-dock-space: 70px; }
+/* The round messenger button, and the floating chat window.
+   The button sits just left of the AI Assistant capsule: AIAssistantDock sets --ai-dock-space to the
+   room its capsule takes up right now (0 while it is hidden), and the button and the message preview
+   slide along with it. */
 
 .hdchat-launcher {
   position: fixed;
-  right: 18px;
-  bottom: 34px;
+  right: calc(18px + var(--ai-dock-space, 0px));
+  bottom: 28px;
   z-index: 2550;
-  width: 58px;
-  height: 58px;
+  /* the same frosted glass and height as the AI Assistant capsule beside it */
+  width: 70px;
+  height: 70px;
+  padding: 0;
   border-radius: 50%;
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(140deg, #4f46e5, #6d28d9);
+  background: rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
   color: #fff;
   cursor: pointer;
-  box-shadow: 0 14px 34px rgba(79, 70, 229, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  transition: box-shadow 0.2s;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition: right 0.32s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s;
 }
-.hdchat-launcher:focus-visible { outline: 3px solid #c7d2fe; outline-offset: 3px; }
-.hdchat-launcher.is-open { box-shadow: 0 10px 26px rgba(79, 70, 229, 0.3); }
+/* the royal-blue disc (the dashboard header blue), shaped like the capsule sparkle */
+.hdchat-launcher-icon {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  box-shadow: 0 14px 34px rgba(37, 99, 235, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.hdchat-launcher-icon::after {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.55), transparent 55%);
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+.hdchat-launcher:hover .hdchat-launcher-icon::after { opacity: 0.45; }
+.hdchat-launcher:focus-visible { outline: 3px solid rgba(59, 130, 246, 0.45); outline-offset: 3px; }
+.hdchat-launcher.is-open { box-shadow: 0 14px 36px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.45); }
 .hdchat-launcher-badge {
   position: absolute;
   top: -3px;
@@ -46,7 +70,7 @@
 .hdchat-panel {
   position: fixed;
   right: 18px;
-  bottom: 104px;
+  bottom: 110px;
   /* above the page and its header, below antd dialogs/menus (1000+) and the call cards (1300) */
   z-index: 990;
   width: min(980px, calc(100vw - 36px));
@@ -61,8 +85,8 @@
 
 .hdchat-preview {
   position: fixed;
-  right: 18px;
-  bottom: 104px;
+  right: calc(18px + var(--ai-dock-space, 0px));
+  bottom: 110px;
   z-index: 2560;
   display: flex;
   align-items: center;
@@ -101,16 +125,101 @@
 }
 .hdchat-preview-close:hover { background: #f1f2f6; color: #121826; }
 
+/* Expanded: the window fills the page, and the AI Assistant and this button step aside meanwhile. */
+.hdchat-panel.is-max { inset: 14px; width: auto; height: auto; }
+body.hdchat-panel-max .dbl-dock,
+body.hdchat-panel-max .dbl-min-pill,
+body.hdchat-panel-max .hdchat-launcher,
+body.hdchat-panel-max .hdchat-preview { display: none !important; }
+
+/* Minimised chats (ChatHead): oval pills stacked above the button and the AI capsule, as wide as the
+   two together, the latest on top. */
+.hdchat-heads {
+  position: fixed;
+  right: 18px;
+  bottom: 110px;
+  z-index: 2560;
+  width: max(300px, calc(70px + var(--ai-dock-space, 0px)));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hdchat-head { position: relative; pointer-events: auto; }
+.hdchat-head-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 58px;
+  padding: 0 46px 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  color: #121826;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.hdchat-head-btn:hover { transform: translateY(-1px); box-shadow: 0 20px 46px rgba(15, 23, 42, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.8); }
+.hdchat-head-btn:focus-visible { outline: 3px solid rgba(59, 130, 246, 0.5); outline-offset: 2px; }
+.hdchat-head-text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.3; }
+.hdchat-head-text strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: rgba(15, 23, 42, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hdchat-head-text span { font-size: 12px; color: #5b6475; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdchat-head-text span.is-new { color: #1d4ed8; font-weight: 600; }
+.hdchat-head.has-new .hdchat-head-btn { box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35), 0 16px 40px rgba(15, 23, 42, 0.16); }
+.hdchat-head-badge {
+  flex: none;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hdchat-head-close {
+  position: absolute;
+  top: 50%;
+  right: 11px;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: #8a91a0;
+  cursor: pointer;
+}
+.hdchat-head-close:hover { background: rgba(15, 23, 42, 0.06); color: #d64545; }
+/* a message preview sits above the heads */
+.hdchat-preview { bottom: calc(110px + var(--hdchat-heads, 0) * 66px); }
+
 /* Small or short screens (a phone, a small browser window, a high display scale): the messenger
    takes the whole window, and the button and the AI Assistant step aside while it's open
-   (it closes with the ✕ in its chat list). */
-/* The ✕ in the chat list is only needed where the messenger fills the screen; elsewhere the round
-   button or a click outside closes it. */
-.hdchat .hdchat-close { display: none; }
-
+   (minimise and close are in its chat list's header, see WindowControls). */
 @media (max-width: 760px), (max-height: 640px) {
-  .hdchat .hdchat-close { display: inline-flex; }
-  .hdchat-panel {
+  .hdchat-panel,
+  .hdchat-panel.is-max {
     inset: 0;
     width: 100%;
     height: var(--app-vh, 100dvh);
@@ -122,11 +231,12 @@
   body.hdchat-panel-open .dbl-min-pill { display: none !important; }
 }
 @media (max-width: 640px) {
-  :root.hdchat-has-launcher { --chat-dock-space: 64px; }
-  .hdchat-launcher { right: 16px; bottom: 18px; width: 54px; height: 54px; }
-  .hdchat-preview { right: 16px; bottom: 84px; max-width: calc(100vw - 32px); }
+  .hdchat-launcher { right: calc(16px + var(--ai-dock-space, 0px)); bottom: 18px; width: 58px; height: 58px; }
+  .hdchat-launcher-icon { width: 42px; height: 42px; }
+  .hdchat-preview { right: 16px; bottom: calc(84px + var(--hdchat-heads, 0) * 66px); max-width: calc(100vw - 32px); }
+  .hdchat-heads { right: 16px; bottom: 84px; width: calc(100vw - 32px); }
 }
 
 @media print {
-  .hdchat-launcher, .hdchat-panel, .hdchat-preview { display: none !important; }
+  .hdchat-launcher, .hdchat-panel, .hdchat-preview, .hdchat-heads { display: none !important; }
 }

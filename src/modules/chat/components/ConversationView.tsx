@@ -33,6 +33,10 @@ type Props = {
   onMessagePerson: (userId: number) => void;
   /** this chat's row in the chat list: the header shows its name and status at once, before the details load */
   preview?: IConversation;
+  /** the messenger window's minimise / expand / close, at the end of the header */
+  windowControls?: React.ReactNode;
+  /** the messenger window is minimised: nothing counts as read meanwhile */
+  hidden?: boolean;
   /** the messenger's root element: the chat details card is centred over it */
   overlayRoot?: HTMLElement | null;
 };
@@ -40,7 +44,7 @@ type Props = {
 const EMPTY: IChatMessage[] = [];
 const PAGE = 30;
 
-const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMessagePerson, overlayRoot, preview }) => {
+const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMessagePerson, overlayRoot, preview, windowControls, hidden = false }) => {
   const dispatch = useAppDispatch();
   const { data: convRes, isLoading: convLoading } = useGetChatConversationQuery(conversationId);
   const conv = convRes?.data;
@@ -119,9 +123,12 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
     if (conv?.participants) dispatch(setParticipants({ conversationId, participants: conv.participants }));
   }, [conv?.participants, conversationId, dispatch]);
 
-  /* ── read receipts: everything visible while the tab is in front counts as read ── */
+  /* ── read receipts: everything visible while the tab is in front (and the window isn't
+     minimised) counts as read ── */
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
   const markRead = useCallback(() => {
-    if (document.visibilityState !== "visible" || !myId) return;
+    if (hiddenRef.current || document.visibilityState !== "visible" || !myId) return;
     const lastFromOthers = [...messagesRef.current].reverse().find((m) => m.id > 0 && m.sender_id !== myId);
     const last = [...messagesRef.current].reverse().find((m) => m.id > 0);
     if (!last || !lastFromOthers || last.id <= readSent.current) return;
@@ -135,7 +142,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
 
   useEffect(() => {
     markRead();
-  }, [messages, markRead]);
+  }, [messages, hidden, markRead]);
 
   useEffect(() => {
     const onVisible = () => markRead();
@@ -385,6 +392,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
             </button>
           </Tooltip>
         </div>
+        {windowControls}
       </header>
 
       <div className="hdchat-scroll" ref={scrollRef} onScroll={onScroll}>
@@ -518,8 +526,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
               {conv.participants.length - 1 > 5 && <span className="hdchat-confirm-more">+{conv.participants.length - 6}</span>}
             </div>
             <p>
-              Everyone in this group ({conv.participants.length - 1} {conv.participants.length - 1 === 1 ? "person" : "people"}) will be called. Their
-              phones ring too.
+              Everyone in this group ({conv.participants.length - 1} {conv.participants.length - 1 === 1 ? "person" : "people"}) will be called.
             </p>
           </div>
         )}

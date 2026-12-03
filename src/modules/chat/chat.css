@@ -615,6 +615,23 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 .hdchat .hdchat-leave:hover:not(:disabled) { background: #fdeaea; }
 .hdchat .hdchat-leave:disabled { opacity: 0.6; cursor: default; }
 
+/* ── messenger window controls (WindowControls): minimise, expand / restore, close ── */
+.hdchat-winctl { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.hdchat-winctl.is-head { margin-left: 2px; padding-left: 8px; border-left: 1px solid #e6ebe8; }
+.hdchat-winbtn {
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--hd-text-2); cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.hdchat-winbtn:hover { background: #f1f4f2; color: var(--hd-ink); }
+.hdchat-winbtn.is-close:hover { background: #fdeaea; color: #d64545; }
+.hdchat-winbtn:focus-visible { outline: 2px solid #9fb3a8; outline-offset: 1px; }
+/* no chat open: over the top-right corner of the welcome screen */
+.hdchat-winctl.is-float { position: absolute; top: 14px; right: 14px; z-index: 2; }
+/* the chat list's copy is only for a window that fills a small screen */
+.hdchat-winctl.is-side { display: none; }
+
 /* ── medium width ── */
 @container (max-width: 1000px) {
   .hdchat-side { width: 320px; min-width: 270px; }
@@ -627,6 +644,14 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
   .hdchat-side { width: 100%; min-width: 0; gap: 0; background: #fff; }
   .hdchat.has-active .hdchat-side { display: none; }
   .hdchat:not(.has-active) .hdchat-main { display: none; }
+  /* the window fills the screen: close sits in the chat list's dark header, and the open chat's
+     header keeps just Minimize (Back returns to the list) */
+  .hdchat-winctl.is-head { padding-left: 0; margin-left: 0; border-left: 0; }
+  .hdchat-winctl.is-head .is-max,
+  .hdchat-winctl.is-head .is-close { display: none; }
+  .hdchat-winctl.is-side { display: flex; gap: 0; }
+  .hdchat-winctl.is-side .is-max { display: none; }
+  .hdchat-winctl.is-side .hdchat-winbtn { width: 38px; height: 38px; margin-left: 6px; background: #fff; color: var(--hd-ink); }
   .hdchat-main, .hdchat-side-card { border-radius: 0; box-shadow: none; }
 
   /* chat list: the dark header carries the title, actions and search */

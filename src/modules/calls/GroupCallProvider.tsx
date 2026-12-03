@@ -2,10 +2,13 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { message } from "antd";
-import { ChevronDown, Maximize2, Mic, MicOff, Minimize2, Phone, Video, VideoOff } from "lucide-react";
+import { ChevronDown, Maximize2, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, Video, VideoOff } from "lucide-react";
 import HangUpIcon from "./HangUpIcon";
 import DeviceMenu from "./DeviceMenu";
 import DraggableStage from "./DraggableStage";
+import CardViewButtons from "./CardViewButtons";
+import { CallView, useAutoWindow } from "./useCallView";
+import { usePillDrag } from "./usePillDrag";
 import { socket } from "../../hooks/socket";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
@@ -23,6 +26,10 @@ import {
   addVideoChannel,
   adoptVideoChannel,
   getCamera,
+  canShareScreen,
+  getScreen,
+  screenShareError,
+  tuneScreenSender,
   tuneVideoSender,
   videoTransceiver,
   connectionReport,
@@ -68,7 +75,10 @@ type GroupState = {
   notice: string | null;
   camera: boolean; // my camera is on
   remoteCams: Record<number, boolean>; // who else has their camera on
+  screen: boolean; // I'm sharing my screen
+  remoteScreens: Record<number, boolean>; // who else is sharing theirs
   expanded: boolean; // video full screen
+  view: CallView; // how the call is shown while I'm in it
 };
 
 type GroupCallApi = {
@@ -82,9 +92,15 @@ type GroupCallApi = {
   toggleMute: () => void;
   toggleCamera: () => void;
   toggleExpanded: () => void;
+  /** start or stop sharing my screen with everyone in the call */
+  toggleScreen: () => void;
+  /** minimise the call to a small pill, show the full pill, or open the big window */
+  setView: (view: CallView) => void;
   /** each other member's audio+video, and my own camera preview */
   streams: Record<number, MediaStream>;
   preview: MediaStream | null;
+  /** my shared screen, while sharing */
+  screen: MediaStream | null;
   /** the microphone, camera and speaker in use (or chosen for the next call) */
   devices: DeviceChoice;
   pickDevice: (kind: DeviceKind, deviceId: string) => void;
@@ -104,7 +120,7 @@ type JoinReply = {
 // offerer: this side made the offer (it is the one that retries); timers: retry / give-up
 type Peer = { pc: RTCPeerConnection; pending: RTCIceCandidateInit[]; audio: HTMLAudioElement; offerer: boolean; timers: number[] };
 
-const IDLE: GroupState = { phase: "idle", room: null, me: null, links: {}, joinedAt: null, muted: false, ringing: 0, notice: null, camera: false, remoteCams: {}, expanded: false };
+const IDLE: GroupState = { phase: "idle", room: null, me: null, links: {}, joinedAt: null, muted: false, ringing: 0, notice: null, camera: false, remoteCams: {}, screen: false, remoteScreens: {}, expanded: false, view: "pill" };
 
 const ENDED_TEXT: Record<string, string> = {
   no_answer: "No one joined",
@@ -124,6 +140,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [state, setState] = useState<GroupState>(IDLE);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const pillPos = useRef({ x: 0, y: 0 }); // where the call pill was dragged (kept while it changes size)
   const [rooms, setRooms] = useState<Record<number, GroupRoom>>({});
   const roomsRef = useRef(rooms);
   roomsRef.current = rooms;
@@ -131,6 +148,11 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const callIdRef = useRef<string | null>(null);
   const localRef = useRef<MediaStream | null>(null);
   const cameraRef = useRef<MediaStreamTrack | null>(null);
+  const screenRef = useRef<MediaStreamTrack | null>(null); // my shared screen, sent instead of the camera
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  /** what goes out on every video channel: my shared screen, else my camera, else nothing */
+  const outgoingVideo = () => screenRef.current || cameraRef.current;
+  const mediaInfo = () => ({ type: "media", video: !!outgoingVideo(), screen: !!screenRef.current });
   const streamsRef = useRef(new Map<number, MediaStream>());
   const [streams, setStreams] = useState<Record<number, MediaStream>>({});
   const [preview, setPreview] = useState<MediaStream | null>(null);
@@ -197,13 +219,19 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     cameraRef.current?.stop();
     cameraRef.current = null;
     setPreview(null);
+    if (screenRef.current) {
+      screenRef.current.onended = null;
+      screenRef.current.stop();
+      screenRef.current = null;
+    }
+    setScreenStream(null);
     streamsRef.current.clear();
     setStreams({});
     callIdRef.current = null;
     if (endTimer.current) window.clearTimeout(endTimer.current);
     if (notice) {
       if (withTone) playEndTone();
-      setState((s) => ({ ...s, phase: "ended", notice, links: {} }));
+      setState((s) => ({ ...s, phase: "ended", notice, links: {}, screen: false, remoteScreens: {} }));
       endTimer.current = window.setTimeout(() => setState(IDLE), 2400);
     } else {
       setState(IDLE);
@@ -275,8 +303,9 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const ice = pc.iceConnectionState;
       if (conn === "connected" || ice === "connected" || ice === "completed") {
         if (stateRef.current.links[id] !== "connected") {
-          signal(id, { type: "media", video: !!cameraRef.current }); // tell them whether my camera is on
-          void tuneVideoSender(videoTransceiver(pc)?.sender, true);
+          signal(id, mediaInfo()); // tell them whether my camera (or a shared screen) is on
+          if (screenRef.current) void tuneScreenSender(videoTransceiver(pc)?.sender, true);
+          else void tuneVideoSender(videoTransceiver(pc)?.sender, true);
         }
         setLink(id, "connected");
       }
@@ -304,7 +333,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!peer) return;
     peer.offerer = true;
     const video = addVideoChannel(peer.pc, localRef.current);
-    if (cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
+    const out = outgoingVideo();
+    if (out) await video.sender.replaceTrack(out);
     preferVoiceCodecs(peer.pc);
     const offer = await peer.pc.createOffer();
     await peer.pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
@@ -365,7 +395,16 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       iceRef.current = res.iceServers?.length ? res.iceServers : FALLBACK_ICE;
       meter.current = createLevelMeter();
       if (res.you) meter.current.add(res.you.id, stream); // my own speaking ring
-      setState({ ...IDLE, phase: "active", room, me: res.you || null, joinedAt: Date.now(), ringing: res.ringing || 0, camera: !!withCamera });
+      setState({
+        ...IDLE,
+        phase: "active",
+        room,
+        me: res.you || null,
+        joinedAt: Date.now(),
+        ringing: res.ringing || 0,
+        camera: !!withCamera,
+        view: room.media === "video" || withCamera ? "window" : "pill",
+      });
       setRooms((r) => ({ ...r, [room.conversation_id]: room }));
       (res.peers || []).forEach((member) => {
         callPeer(member).catch(() => setLink(member.id, "failed"));
@@ -423,12 +462,12 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       cameraRef.current.stop();
       cameraRef.current = null;
       setPreview(null);
-      await Promise.all(senders.map((x) => x.replaceTrack(null).catch(() => {})));
+      if (!screenRef.current) await Promise.all(senders.map((x) => x.replaceTrack(null).catch(() => {}))); // a shared screen keeps going
       setState((s) => ({ ...s, camera: false }));
     } else {
       if (!(await startCamera())) return;
       const track = cameraRef.current;
-      await Promise.all(
+      if (!screenRef.current) await Promise.all(
         senders.map(async (x) => {
           await x.replaceTrack(track).catch(() => {});
           await tuneVideoSender(x, true);
@@ -436,10 +475,72 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       );
       setState((s) => ({ ...s, camera: true, notice: s.notice === "Camera unavailable. Continuing with voice." ? null : s.notice }));
     }
-    [...peers.current.keys()].forEach((id) => signal(id, { type: "media", video: !!cameraRef.current }));
+    [...peers.current.keys()].forEach((id) => signal(id, mediaInfo()));
   };
 
   const toggleExpanded = () => setState((s) => ({ ...s, expanded: !s.expanded }));
+
+  const videoSenders = () => [...peers.current.values()].map((p) => videoTransceiver(p.pc)?.sender).filter(Boolean) as RTCRtpSender[];
+
+  /** Stops sharing: my camera (if it's on) goes back on every video channel. */
+  const stopScreen = async () => {
+    const track = screenRef.current;
+    if (!track) return;
+    screenRef.current = null;
+    track.onended = null;
+    track.stop();
+    setScreenStream(null);
+    const camera = cameraRef.current;
+    await Promise.all(
+      videoSenders().map(async (x) => {
+        await x.replaceTrack(camera || null).catch(() => {});
+        if (camera) await tuneVideoSender(x, true);
+      }),
+    );
+    setState((s) => ({ ...s, screen: false }));
+    [...peers.current.keys()].forEach((id) => signal(id, mediaInfo()));
+  };
+
+  /** Shares a screen, window or tab with everyone in the call (the browser asks which), or stops. */
+  const toggleScreen = async () => {
+    if (screenRef.current) return stopScreen();
+    if (stateRef.current.phase !== "active" || !canShareScreen()) return;
+    const attempt = attemptRef.current;
+    let track: MediaStreamTrack;
+    try {
+      track = await getScreen();
+    } catch (e) {
+      const text = screenShareError(e);
+      if (text) message.error(text);
+      return;
+    }
+    if (attempt !== attemptRef.current || stateRef.current.phase !== "active" || screenRef.current) {
+      track.stop(); // left the call (or sharing started) while the picker was open
+      return;
+    }
+    screenRef.current = track;
+    setScreenStream(new MediaStream([track]));
+    // the browser's own "Stop sharing" button
+    track.onended = () => {
+      if (screenRef.current === track) void stopScreen();
+    };
+    await Promise.all(
+      videoSenders().map(async (x) => {
+        await x.replaceTrack(track).catch(() => {});
+        await tuneScreenSender(x, true);
+      }),
+    );
+    setState((s) => ({ ...s, screen: true }));
+    [...peers.current.keys()].forEach((id) => signal(id, mediaInfo()));
+  };
+
+  const live = state.phase === "active";
+  const anyCamera = state.camera || Object.values(state.remoteCams).some(Boolean);
+  const keepChosenView = useAutoWindow(live, anyCamera, state.view, state.room?.media !== "video", (view) => setState((s) => ({ ...s, view })));
+  const setView = (view: CallView) => {
+    keepChosenView();
+    setState((s) => ({ ...s, view, expanded: view === "window" ? s.expanded : false }));
+  };
 
   /** Switches the microphone, camera or speaker for everyone in the call (no reconnecting: the new
       track replaces the old one on every connection), and remembers it for the next calls. */
@@ -491,7 +592,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
       cameraRef.current = track;
       setPreview(new MediaStream([track]));
-      await Promise.all(
+      if (!screenRef.current) await Promise.all(
         all.map(async (p) => {
           const sender = videoTransceiver(p.pc)?.sender;
           if (!sender) return;
@@ -557,15 +658,25 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         delete links[p.user_id];
         const remoteCams = { ...s.remoteCams };
         delete remoteCams[p.user_id];
-        return { ...s, links, remoteCams };
+        const remoteScreens = { ...s.remoteScreens };
+        delete remoteScreens[p.user_id];
+        return { ...s, links, remoteCams, remoteScreens };
       });
     };
 
-    const onSignal = async (p: { call_id: string; from: number; data: { type: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; video?: boolean } }) => {
+    const onSignal = async (p: {
+      call_id: string;
+      from: number;
+      data: { type: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; video?: boolean; screen?: boolean };
+    }) => {
       if (p.call_id !== callIdRef.current) return;
       const { from, data } = p;
       if (data.type === "media") {
-        setState((s) => ({ ...s, remoteCams: { ...s.remoteCams, [from]: !!data.video } }));
+        setState((s) => ({
+          ...s,
+          remoteCams: { ...s.remoteCams, [from]: !!data.video },
+          remoteScreens: { ...s.remoteScreens, [from]: !!data.video && !!data.screen },
+        }));
         return;
       }
       try {
@@ -574,7 +685,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (!peer) return;
           await peer.pc.setRemoteDescription(data.sdp);
           const video = adoptVideoChannel(peer.pc, localRef.current);
-          if (video && cameraRef.current && video.sender.track !== cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
+          const out = outgoingVideo();
+          if (video && out && video.sender.track !== out) await video.sender.replaceTrack(out);
           await flush(peer);
           preferVoiceCodecs(peer.pc);
           const answer = await peer.pc.createAnswer();
@@ -686,10 +798,10 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [cleanup]);
 
   const api = useMemo<GroupCallApi>(
-    () => ({ state, rooms, startGroupCall, join, decline, leave, toggleMute, toggleCamera, toggleExpanded, streams, preview, devices, pickDevice }),
+    () => ({ state, rooms, startGroupCall, join, decline, leave, toggleMute, toggleCamera, toggleExpanded, toggleScreen, setView, streams, preview, screen: screenStream, devices, pickDevice }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, rooms, streams, preview, devices],
+    [state, rooms, streams, preview, screenStream, devices],
   );
 
   return (
@@ -697,10 +809,11 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       {children}
       <div ref={audioBox} hidden />
       {createPortal(
-        state.phase === "active" && (state.camera || Object.values(state.remoteCams).some(Boolean) || state.room?.media === "video") ? (
+        // ringing, joining and "call ended" always use the pill
+        live && state.view === "window" ? (
           <GroupVideoStage api={api} levelOf={levelOf} />
         ) : (
-          <GroupCallCard api={api} levelOf={levelOf} />
+          <GroupCallCard api={api} levelOf={levelOf} mini={live && state.view === "mini"} pos={pillPos} />
         ),
         document.body,
       )}
@@ -712,7 +825,13 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
 const STACK = 3; // avatars shown in the pill before "+N"
 
-const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => number }> = ({ api, levelOf }) => {
+const GroupCallCard: React.FC<{
+  api: GroupCallApi;
+  levelOf: (id: number) => number;
+  mini: boolean;
+  pos: React.MutableRefObject<{ x: number; y: number }>;
+}> = ({ api, levelOf, mini, pos }) => {
+  const drag = usePillDrag(pos);
   const { state } = api;
   const [now, setNow] = useState(Date.now());
   const [open, setOpen] = useState(false);
@@ -771,10 +890,25 @@ const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => numb
             : `${members.length} in call · ${fmtClock(now - (state.joinedAt || now))}`
           : state.notice || "Call ended";
 
+  const miniStatus = state.notice || (others.length ? fmtClock(now - (state.joinedAt || now)) : state.ringing ? "Ringing…" : "Waiting…");
   const visible = state.phase !== "idle";
+
+  // a new call starts at the top centre again
+  const { reset } = drag;
+  useEffect(() => {
+    if (!visible) reset();
+  }, [visible, reset]);
 
   return (
     <div className="callcard-dock">
+      {/* a layout root: the pill's size animation is measured inside it, so dragging doesn't disturb it */}
+      <motion.div
+        layoutRoot
+        ref={drag.ref}
+        className={`callcard-drag${drag.dragging ? " is-dragging" : ""}`}
+        style={drag.style}
+        onPointerDown={drag.onPointerDown}
+      >
       <AnimatePresence>
         {visible && (
           <motion.div
@@ -787,11 +921,37 @@ const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => numb
           >
             <motion.div
               layout
-              className={`callcard gcall is-${state.phase}`}
+              className={`callcard gcall is-${state.phase}${mini ? " is-mini" : ""}`}
               role="dialog"
               aria-live="polite"
               aria-label={`Group call in ${title}`}
             >
+              {mini ? (
+                <>
+                  <button type="button" className="callcard-restore" onClick={() => api.setView("pill")} aria-label={`Show group call in ${title}`} title="Show call">
+                    <span className="gcall-stack">
+                      {stack.slice(0, 2).map((m) => (
+                        <span key={m.id} className="gcall-av is-mini">
+                          <i className="gcall-speak" data-speak={m.id} />
+                          <ChatAvatar name={m.name} size={30} />
+                        </span>
+                      ))}
+                      {stack.length === 0 && (
+                        <span className="gcall-av is-mini">
+                          <ChatAvatar name={title} group size={30} />
+                        </span>
+                      )}
+                    </span>
+                    <span className={`callcard-status${others.length && !state.notice ? " is-live" : ""}`}>{miniStatus}</span>
+                    {state.screen && <MonitorUp size={14} className="callcard-mini-share" aria-label="Sharing your screen" />}
+                    {state.muted && <MicOff size={14} className="callcard-mini-muted" aria-label="Muted" />}
+                  </button>
+                  <button type="button" className="callcard-btn is-decline" onClick={api.leave} aria-label="Leave call">
+                    <HangUpIcon />
+                  </button>
+                </>
+              ) : (
+              <>
               <div className="callcard-who">
                 <span className={`gcall-stack${state.phase === "incoming" ? " is-ringing" : ""}`}>
                   <AnimatePresence initial={false}>
@@ -823,7 +983,9 @@ const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => numb
                 </span>
                 <div className="callcard-text">
                   <div className="callcard-name">{title}</div>
-                  <div className={`callcard-status${state.phase === "active" && others.length ? " is-live" : ""}`}>{status}</div>
+                  <div className={`callcard-status${state.phase === "active" && others.length ? " is-live" : ""}`}>
+                    {state.screen && active ? `Sharing screen · ${status}` : status}
+                  </div>
                 </div>
               </div>
 
@@ -840,6 +1002,7 @@ const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => numb
                     </>
                   ) : (
                     <>
+                      {active && <CardViewButtons onMinimize={() => api.setView("mini")} onExpand={() => api.setView("window")} />}
                       <button
                         type="button"
                         className={`callcard-btn is-list${open ? " is-open" : ""}`}
@@ -860,6 +1023,19 @@ const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => numb
                       >
                         {state.camera ? <Video size={19} /> : <VideoOff size={19} />}
                       </button>
+                      {canShareScreen() && (
+                        <button
+                          type="button"
+                          className={`callcard-btn is-mute${state.screen ? " is-sharing" : ""}`}
+                          onClick={api.toggleScreen}
+                          disabled={!active}
+                          aria-label={state.screen ? "Stop sharing screen" : "Share screen"}
+                          aria-pressed={state.screen}
+                          title={state.screen ? "Stop sharing" : "Share screen"}
+                        >
+                          {state.screen ? <MonitorOff size={19} /> : <MonitorUp size={19} />}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className={`callcard-btn is-mute${state.muted ? " is-on" : ""}`}
@@ -878,10 +1054,12 @@ const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => numb
                   )}
                 </div>
               )}
+              </>
+              )}
             </motion.div>
 
             <AnimatePresence>
-              {open && active && (
+              {open && active && !mini && (
                 <motion.div
                   className="gcall-list"
                   initial={{ opacity: 0, y: -10, scale: 0.97 }}
@@ -939,6 +1117,7 @@ const GroupCallCard: React.FC<{ api: GroupCallApi; levelOf: (id: number) => numb
           </motion.div>
         )}
       </AnimatePresence>
+      </motion.div>
     </div>
   );
 };
@@ -958,7 +1137,7 @@ const TileVideo: React.FC<{ stream: MediaStream | null; mirror?: boolean }> = ({
 };
 
 const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => number }> = ({ api, levelOf }) => {
-  const { state, streams, preview } = api;
+  const { state, streams, preview, screen } = api;
   const [now, setNow] = useState(Date.now());
   const rootRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -980,8 +1159,13 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
 
   const room = state.room;
   const me = state.me;
-  const members = room ? [...room.members].sort((a, b) => (a.id === me?.id ? 1 : b.id === me?.id ? -1 : 0)) : [];
+  const sharing = (id: number) => (id === me?.id ? state.screen && !!screen : !!state.remoteScreens[id]);
+  // whoever shares a screen comes first (a large tile); then everyone else, me last
+  const members = room
+    ? [...room.members].sort((a, b) => Number(sharing(b.id)) - Number(sharing(a.id)) || (a.id === me?.id ? 1 : b.id === me?.id ? -1 : 0))
+    : [];
   const others = members.filter((m) => m.id !== me?.id);
+  const presenter = others.find((m) => sharing(m.id));
   const status =
     state.notice ||
     (others.length === 0
@@ -989,32 +1173,37 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
         ? `Ringing ${state.ringing} ${state.ringing === 1 ? "person" : "people"}…`
         : "Waiting for others to join…"
       : `${members.length} in call · ${fmtClock(now - (state.joinedAt || now))}`);
-  const cols = members.length <= 1 ? 1 : members.length <= 4 ? 2 : 3;
+  // a shared screen takes the top, everyone else shares one row (up to 4 across) beneath it
+  const anyShare = members.some((m) => sharing(m.id));
+  const cols = anyShare ? Math.min(Math.max(members.length - 1, 1), 4) : members.length <= 1 ? 1 : members.length <= 4 ? 2 : 3;
+  const odd = !anyShare && cols === 2 && members.length % 2 === 1;
 
   return (
     <DraggableStage
       ref={rootRef}
       expanded={state.expanded}
       className={`vstage gstage${state.expanded ? " is-full" : ""}`}
-      ariaLabel={`Group video call in ${room?.group_name || "group"}`}
+      ariaLabel={`Group ${room?.media === "video" ? "video " : ""}call in ${room?.group_name || "group"}`}
     >
-      <div className={`gstage-grid${cols === 2 && members.length % 2 === 1 ? " is-odd" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+      <div className={`gstage-grid${odd ? " is-odd" : ""}${anyShare ? " has-screen" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
         {members.map((m) => {
           const mine = m.id === me?.id;
-          const stream = mine ? preview : streams[m.id] || null;
-          const camOn = mine ? state.camera : !!state.remoteCams[m.id] && !!stream && stream.getVideoTracks().length > 0;
+          const shares = sharing(m.id);
+          const stream = mine ? (shares ? screen : preview) : streams[m.id] || null;
+          const camOn = mine ? state.camera || shares : !!state.remoteCams[m.id] && !!stream && stream.getVideoTracks().length > 0;
           const link = mine ? "connected" : state.links[m.id] || "connecting";
           return (
-            <div key={m.id} className={`gstage-tile is-${link}`} data-tile={m.id}>
+            <div key={m.id} className={`gstage-tile is-${link}${shares && camOn ? " is-screen" : ""}`} data-tile={m.id}>
               {camOn ? (
-                <TileVideo stream={stream} mirror={mine} />
+                <TileVideo stream={stream} mirror={mine && !shares} />
               ) : (
                 <div className="gstage-avatar">
                   <ChatAvatar name={m.name} size={state.expanded ? 96 : 64} />
                 </div>
               )}
               <span className="gstage-label">
-                {mine ? "You" : m.name}
+                {shares && <MonitorUp size={12} />}
+                {mine ? (shares ? "Your screen" : "You") : shares ? `${m.name}'s screen` : m.name}
                 {mine && state.muted && <MicOff size={12} />}
                 {!mine && link === "connecting" && " · connecting…"}
                 {!mine && link === "failed" && " · can't connect"}
@@ -1023,22 +1212,76 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
           );
         })}
       </div>
+      <div className="vstage-win">
+        <button type="button" className="vstage-winbtn" onClick={() => api.setView("pill")} aria-label="Minimize call" title="Minimize">
+          <Minus size={18} />
+        </button>
+      </div>
       <div className="vstage-top">
         <div className="vstage-name">{room?.group_name || "Group call"}</div>
         <div className={`vstage-status${others.length && !state.notice ? " is-live" : ""}`}>{status}</div>
       </div>
+      {(state.screen || presenter) && (
+        <div className={`vstage-chip${state.screen ? " is-me" : ""}`} role="status">
+          <MonitorUp size={14} />
+          {state.screen ? (
+            <>
+              <span className="vstage-chip-text">You're sharing your screen</span>
+              <button type="button" onClick={api.toggleScreen}>
+                Stop
+              </button>
+            </>
+          ) : (
+            <span className="vstage-chip-text">{presenter?.name} is sharing their screen</span>
+          )}
+        </div>
+      )}
       <div className="vstage-controls">
-        <button type="button" className={`vstage-btn${state.muted ? " is-on" : ""}`} onClick={api.toggleMute} aria-label={state.muted ? "Unmute" : "Mute"} aria-pressed={state.muted}>
+        <button
+          type="button"
+          className={`vstage-btn${state.muted ? " is-off" : ""}`}
+          onClick={api.toggleMute}
+          aria-label={state.muted ? "Unmute" : "Mute"}
+          aria-pressed={state.muted}
+          data-tip={state.muted ? "Unmute" : "Mute"}
+        >
           {state.muted ? <MicOff size={21} /> : <Mic size={21} />}
         </button>
-        <button type="button" className={`vstage-btn${!state.camera ? " is-on" : ""}`} onClick={api.toggleCamera} aria-label={state.camera ? "Turn camera off" : "Turn camera on"} aria-pressed={state.camera}>
+        <button
+          type="button"
+          className={`vstage-btn${!state.camera ? " is-off" : ""}`}
+          onClick={api.toggleCamera}
+          aria-label={state.camera ? "Turn camera off" : "Turn camera on"}
+          aria-pressed={state.camera}
+          data-tip={state.camera ? "Turn camera off" : "Turn camera on"}
+        >
           {state.camera ? <Video size={21} /> : <VideoOff size={21} />}
         </button>
+        {canShareScreen() && (
+          <button
+            type="button"
+            className={`vstage-btn${state.screen ? " is-sharing" : ""}`}
+            onClick={api.toggleScreen}
+            aria-label={state.screen ? "Stop sharing screen" : "Share screen"}
+            aria-pressed={state.screen}
+            data-tip={state.screen ? "Stop sharing" : "Share screen"}
+          >
+            {state.screen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
+          </button>
+        )}
+        <span className="vstage-sep" aria-hidden="true" />
         <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" />
-        <button type="button" className="vstage-btn" onClick={api.toggleExpanded} aria-label={state.expanded ? "Exit full screen" : "Full screen"}>
+        <button
+          type="button"
+          className="vstage-btn"
+          onClick={api.toggleExpanded}
+          aria-label={state.expanded ? "Exit full screen" : "Full screen"}
+          data-tip={state.expanded ? "Exit full screen" : "Full screen"}
+        >
           {state.expanded ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
         </button>
-        <button type="button" className="vstage-btn is-hangup" onClick={api.leave} aria-label="Leave call">
+        <span className="vstage-sep" aria-hidden="true" />
+        <button type="button" className="vstage-btn is-hangup" onClick={api.leave} aria-label="Leave call" data-tip="Leave call">
           <HangUpIcon />
         </button>
       </div>

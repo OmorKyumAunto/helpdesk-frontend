@@ -47,6 +47,13 @@ const DraggableStage = forwardRef<HTMLDivElement, Props>(({ expanded, className,
 
   const canDrag = !expanded && !small;
 
+  // while the call fills the screen, the corner buttons (AI Assistant, messenger) step aside
+  // (CallOverlay.css hides them under body.hdcall-fills-screen)
+  useEffect(() => {
+    document.body.classList.toggle("hdcall-fills-screen", !canDrag);
+    return () => document.body.classList.remove("hdcall-fills-screen");
+  }, [canDrag]);
+
   // filling the screen: forget where it was dragged (it comes back to the middle)
   useEffect(() => {
     if (canDrag) return;

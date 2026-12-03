@@ -7,7 +7,7 @@ import ChatAvatar from "./ChatAvatar";
 import { usePresence } from "../hooks/usePresence";
 
 /* Searchable people list. Single mode calls onPick on click; multi mode toggles a selection.
-   IT staff come first in the results. */
+   The server lists people who are online first, then IT staff. */
 type Props = {
   mode: "single" | "multi";
   onPick?: (person: IChatPerson) => void;
@@ -42,7 +42,7 @@ const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle,
         allowClear
         autoFocus={autoFocus}
         prefix={<Search size={15} className="hdchat-muted" />}
-        placeholder="Search by name, ID, designation or email"
+        placeholder="Search by name, ID, designation, department or email"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         className="hdchat-picker-search"
@@ -71,7 +71,7 @@ const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle,
                     {p.role_id && ROLE_TAG[p.role_id] && <em className="hdchat-role">{ROLE_TAG[p.role_id]}</em>}
                   </span>
                   <span className="hdchat-person-sub">
-                    {[p.designation, p.email, p.employee_id].filter(Boolean).join(" · ")}
+                    {[p.designation, p.department, p.email, p.employee_id].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 {mode === "multi" && <span className={`hdchat-check${chosen ? " is-on" : ""}`}>{chosen && <Check size={13} strokeWidth={3} />}</span>}

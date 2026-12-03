@@ -2,10 +2,13 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { message } from "antd";
-import { Maximize2, Mic, MicOff, Minimize2, Phone, Video, VideoOff } from "lucide-react";
+import { Maximize2, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, Video, VideoOff } from "lucide-react";
 import HangUpIcon from "./HangUpIcon";
 import DeviceMenu from "./DeviceMenu";
 import DraggableStage from "./DraggableStage";
+import CardViewButtons from "./CardViewButtons";
+import { CallView, useAutoWindow } from "./useCallView";
+import { usePillDrag } from "./usePillDrag";
 import { socket } from "../../hooks/socket";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { playEndTone, playRingback, playRingtone, stopTones } from "./callTones";
@@ -15,19 +18,23 @@ import {
   addVideoChannel,
   adoptVideoChannel,
   audioSender,
+  canShareScreen,
   connectionReport,
   fmtClock,
   getCamera,
   getIceServers,
   getMicrophone,
+  getScreen,
   micDeviceOf,
   playThrough,
   preferVoiceCodecs,
   preferredDevices,
   releaseMicrophone,
   rememberDevice,
+  screenShareError,
   steadyPlayout,
   tuneOpus,
+  tuneScreenSender,
   tuneVideoSender,
   videoTransceiver,
 } from "./callMedia";
@@ -41,7 +48,8 @@ import "./CallOverlay.css";
 
    Every call has a video channel from the start, so either person can turn the camera on at any time
    (a voice call becomes a video call without reconnecting). Camera on/off is told to the other side
-   with call:signal { type: 'media', video }. */
+   with call:signal { type: 'media', video, screen }. Sharing a screen sends it on the same channel in
+   place of the camera (the camera comes back when sharing stops). */
 
 type Phase = "idle" | "outgoing" | "incoming" | "connecting" | "active" | "ended";
 type Media = "audio" | "video";
@@ -57,7 +65,10 @@ type CallState = {
   muted: boolean;
   camera: boolean; // my camera is on
   remoteCamera: boolean; // theirs is on
+  screen: boolean; // I'm sharing my screen
+  remoteScreen: boolean; // they're sharing theirs
   expanded: boolean; // video full screen
+  view: CallView; // how the live call is shown
   notice: string | null;
   reconnecting: boolean;
 };
@@ -71,6 +82,10 @@ type CallApi = {
   toggleMute: () => void;
   toggleCamera: () => void;
   toggleExpanded: () => void;
+  /** start or stop sharing my screen */
+  toggleScreen: () => void;
+  /** minimise the call to a small pill, show the full pill, or open the big window */
+  setView: (view: CallView) => void;
   /** the microphone, camera and speaker in use (or chosen for the next call) */
   devices: DeviceChoice;
   pickDevice: (kind: DeviceKind, deviceId: string) => void;
@@ -86,7 +101,10 @@ const IDLE: CallState = {
   muted: false,
   camera: false,
   remoteCamera: false,
+  screen: false,
+  remoteScreen: false,
   expanded: false,
+  view: "pill",
   notice: null,
   reconnecting: false,
 };
@@ -110,11 +128,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [state, setState] = useState<CallState>(IDLE);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const pillPos = useRef({ x: 0, y: 0 }); // where the call pill was dragged (kept while it changes size)
 
   const callIdRef = useRef<string | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localRef = useRef<MediaStream | null>(null); // microphone
   const cameraRef = useRef<MediaStreamTrack | null>(null);
+  const screenRef = useRef<MediaStreamTrack | null>(null); // my shared screen, sent instead of the camera
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const remoteRef = useRef<MediaStream>(new MediaStream());
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
@@ -132,7 +153,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signal = (data: unknown) => {
     if (callIdRef.current) socket.emit("call:signal", { call_id: callIdRef.current, data });
   };
-  const tellCamera = () => signal({ type: "media", video: !!cameraRef.current });
+  /** what goes out on the video channel: my shared screen, else my camera, else nothing */
+  const outgoingVideo = () => screenRef.current || cameraRef.current;
+  const tellCamera = () => signal({ type: "media", video: !!outgoingVideo(), screen: !!screenRef.current });
 
   const stopTitle = () => {
     if (!titleRef.current) return;
@@ -175,6 +198,12 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     releaseMicrophone(localRef.current);
     localRef.current = null;
     stopCamera();
+    if (screenRef.current) {
+      screenRef.current.onended = null;
+      screenRef.current.stop();
+      screenRef.current = null;
+    }
+    setScreenStream(null);
     remoteRef.current = new MediaStream();
     setRemoteStream(null);
     pendingIce.current = [];
@@ -183,7 +212,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (endTimer.current) window.clearTimeout(endTimer.current);
     if (notice) {
       if (withTone) playEndTone();
-      setState((s) => ({ ...s, phase: "ended", notice, reconnecting: false, expanded: false, remoteCamera: false, camera: false }));
+      setState((s) => ({ ...s, phase: "ended", notice, reconnecting: false, expanded: false, remoteCamera: false, camera: false, screen: false, remoteScreen: false }));
       endTimer.current = window.setTimeout(() => setState(IDLE), 2400);
     } else {
       setState(IDLE);
@@ -261,7 +290,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     stream.getAudioTracks().forEach((track) => pc.addTrack(track, stream));
     if (role === "caller") {
       const video = addVideoChannel(pc, stream);
-      if (cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
+      const out = outgoingVideo();
+      if (out) await video.sender.replaceTrack(out);
     }
     pcRef.current = pc;
     return pc;
@@ -368,7 +398,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const startCall: CallApi["startCall"] = async ({ conversationId, peerName, media = "audio" }) => {
     if (stateRef.current.phase !== "idle" && stateRef.current.phase !== "ended") return;
     if (endTimer.current) window.clearTimeout(endTimer.current);
-    setState({ ...IDLE, phase: "outgoing", media, peer: { id: 0, name: peerName }, conversationId, notice: "Starting…" });
+    setState({ ...IDLE, phase: "outgoing", media, view: media === "video" ? "window" : "pill", peer: { id: 0, name: peerName }, conversationId, notice: "Starting…" });
     const attempt = attemptRef.current;
     let stream: MediaStream;
     try {
@@ -476,13 +506,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const sender = pc ? videoTransceiver(pc)?.sender : null;
     if (cameraRef.current) {
       stopCamera();
-      await sender?.replaceTrack(null).catch(() => {});
+      if (!screenRef.current) await sender?.replaceTrack(null).catch(() => {}); // a shared screen keeps going
       setState((s) => ({ ...s, camera: false }));
       tellCamera();
       return;
     }
     if (!(await startCamera())) return;
-    if (sender && cameraRef.current) {
+    if (sender && cameraRef.current && !screenRef.current) {
       await sender.replaceTrack(cameraRef.current).catch(() => {});
       void tuneVideoSender(sender);
     }
@@ -491,6 +521,65 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   const toggleExpanded = () => setState((s) => ({ ...s, expanded: !s.expanded }));
+
+  /** Stops sharing: the camera (if it's on) goes back on the video channel. */
+  const stopScreen = async () => {
+    const track = screenRef.current;
+    if (!track) return;
+    screenRef.current = null;
+    track.onended = null;
+    track.stop();
+    setScreenStream(null);
+    const sender = pcRef.current ? videoTransceiver(pcRef.current)?.sender : null;
+    if (sender) {
+      await sender.replaceTrack(cameraRef.current || null).catch(() => {});
+      if (cameraRef.current) void tuneVideoSender(sender);
+    }
+    setState((s) => ({ ...s, screen: false }));
+    tellCamera();
+  };
+
+  /** Shares a screen, window or tab (the browser asks which), or stops sharing. */
+  const toggleScreen = async () => {
+    if (screenRef.current) return stopScreen();
+    if (stateRef.current.phase !== "active" || !canShareScreen()) return;
+    const attempt = attemptRef.current;
+    let track: MediaStreamTrack;
+    try {
+      track = await getScreen();
+    } catch (e) {
+      const text = screenShareError(e);
+      if (text) message.error(text);
+      return;
+    }
+    const pc = pcRef.current;
+    if (attempt !== attemptRef.current || !pc || screenRef.current) {
+      track.stop(); // the call ended (or sharing started) while the picker was open
+      return;
+    }
+    screenRef.current = track;
+    setScreenStream(new MediaStream([track]));
+    // the browser's own "Stop sharing" button
+    track.onended = () => {
+      if (screenRef.current === track) void stopScreen();
+    };
+    const sender = videoTransceiver(pc)?.sender;
+    if (sender) {
+      await sender.replaceTrack(track).catch(() => {});
+      void tuneScreenSender(sender);
+    }
+    setState((s) => ({ ...s, screen: true }));
+    tellCamera();
+  };
+
+  const live = state.phase === "outgoing" || state.phase === "connecting" || state.phase === "active";
+  const keepChosenView = useAutoWindow(live, state.camera || state.remoteCamera, state.view, state.media === "audio", (view) =>
+    setState((s) => ({ ...s, view })),
+  );
+  const setView = (view: CallView) => {
+    keepChosenView();
+    setState((s) => ({ ...s, view, expanded: view === "window" ? s.expanded : false }));
+  };
 
   /** Switches the microphone, camera or speaker during the call (no reconnecting: the new track
       replaces the old one on the same channel), and remembers it for the next calls. */
@@ -536,7 +625,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
       setPreviewStream(new MediaStream([track]));
       const sender = pcRef.current ? videoTransceiver(pcRef.current)?.sender : null;
-      if (sender) {
+      if (sender && !screenRef.current) {
         await sender.replaceTrack(track).catch(() => {});
         void tuneVideoSender(sender);
       }
@@ -561,7 +650,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (phase !== "idle" && phase !== "ended") return;
       if (endTimer.current) window.clearTimeout(endTimer.current);
       callIdRef.current = p.call_id;
-      setState({ ...IDLE, phase: "incoming", callId: p.call_id, peer: p.caller, conversationId: p.conversation_id, media: p.media === "video" ? "video" : "audio" });
+      setState({ ...IDLE, phase: "incoming", callId: p.call_id, peer: p.caller, conversationId: p.conversation_id, media: p.media === "video" ? "video" : "audio", view: p.media === "video" ? "window" : "pill" });
       playRingtone();
       flashTitle(`📞 ${p.caller.name} is calling…`);
     };
@@ -589,11 +678,11 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
-    const onSignal = async (p: { call_id: string; data: { type: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; video?: boolean } }) => {
+    const onSignal = async (p: { call_id: string; data: { type: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; video?: boolean; screen?: boolean } }) => {
       if (p.call_id !== callIdRef.current) return;
       const { data } = p;
       if (data.type === "media") {
-        setState((s) => ({ ...s, remoteCamera: !!data.video }));
+        setState((s) => ({ ...s, remoteCamera: !!data.video, remoteScreen: !!data.video && !!data.screen }));
         return;
       }
       const pc = pcRef.current;
@@ -602,7 +691,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.type === "offer" && data.sdp) {
           await pc.setRemoteDescription(data.sdp);
           const video = adoptVideoChannel(pc, localRef.current);
-          if (video && cameraRef.current && video.sender.track !== cameraRef.current) await video.sender.replaceTrack(cameraRef.current);
+          const out = outgoingVideo();
+          if (video && out && video.sender.track !== out) await video.sender.replaceTrack(out);
           await flushIce();
           preferVoiceCodecs(pc);
           const answer = await pc.createAnswer();
@@ -702,25 +792,24 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [cleanup]);
 
   const api = useMemo<CallApi>(
-    () => ({ state, startCall, accept, decline, hangUp, toggleMute, toggleCamera, toggleExpanded, devices, pickDevice }),
+    () => ({ state, startCall, accept, decline, hangUp, toggleMute, toggleCamera, toggleExpanded, toggleScreen, setView, devices, pickDevice }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state, devices],
   );
 
-  const showVideo =
-    (state.phase === "connecting" || state.phase === "active" || state.phase === "outgoing") &&
-    (state.camera || state.remoteCamera || state.media === "video");
+  // ringing and "call ended" always use the pill
+  const view: CallView = live ? state.view : "pill";
 
   return (
     <CallContext.Provider value={api}>
       <GroupCallProvider>{children}</GroupCallProvider>
       <audio ref={remoteAudio} autoPlay playsInline />
       {createPortal(
-        showVideo ? (
-          <VideoStage api={api} remote={remoteStream} preview={previewStream} />
+        view === "window" ? (
+          <VideoStage api={api} remote={remoteStream} preview={previewStream} screen={screenStream} levelRef={levelRef} />
         ) : (
-          <CallCard api={api} levelRef={levelRef} />
+          <CallCard api={api} levelRef={levelRef} mini={view === "mini"} pos={pillPos} />
         ),
         document.body,
       )}
@@ -728,9 +817,15 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 };
 
-/* ───────── The floating call card (voice, ringing, ended) ───────── */
+/* ───────── The floating call card (voice, ringing, ended), or the small pill when minimised ───────── */
 
-const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number> }> = ({ api, levelRef }) => {
+const CallCard: React.FC<{
+  api: CallApi;
+  levelRef: React.MutableRefObject<number>;
+  mini: boolean;
+  pos: React.MutableRefObject<{ x: number; y: number }>;
+}> = ({ api, levelRef, mini, pos }) => {
+  const drag = usePillDrag(pos);
   const { state } = api;
   const [now, setNow] = useState(Date.now());
   const ringRef = useRef<HTMLSpanElement | null>(null);
@@ -771,13 +866,27 @@ const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number
               : fmtClock(now - (state.startedAt || now))
             : state.notice || "Call ended";
 
+  // a new call starts at the top centre again
+  const { reset } = drag;
+  useEffect(() => {
+    if (!visible) reset();
+  }, [visible, reset]);
+
   return (
     <div className="callcard-dock">
+      {/* a layout root: the pill's size animation is measured inside it, so dragging doesn't disturb it */}
+      <motion.div
+        layoutRoot
+        ref={drag.ref}
+        className={`callcard-drag${drag.dragging ? " is-dragging" : ""}`}
+        style={drag.style}
+        onPointerDown={drag.onPointerDown}
+      >
       <AnimatePresence>
         {visible && (
           <motion.div
             layout
-            className={`callcard is-${state.phase}`}
+            className={`callcard is-${state.phase}${mini ? " is-mini" : ""}`}
             role="dialog"
             aria-live="polite"
             aria-label={`${video ? "Video" : "Voice"} call with ${state.peer?.name || "user"}`}
@@ -786,6 +895,35 @@ const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number
             exit={{ opacity: 0, y: -28, scale: 0.94, transition: { duration: 0.2 } }}
             transition={{ type: "spring", stiffness: 340, damping: 26 }}
           >
+            {mini ? (
+              <>
+                <button
+                  type="button"
+                  className="callcard-restore"
+                  onClick={() => api.setView("pill")}
+                  aria-label={`Show call with ${state.peer?.name || "user"}`}
+                  title="Show call"
+                >
+                  <span className="callcard-av">
+                    {ringing && (
+                      <>
+                        <i className="callcard-pulse" />
+                        <i className="callcard-pulse is-late" />
+                      </>
+                    )}
+                    {state.phase === "active" && <span ref={ringRef} className="callcard-level" />}
+                    <ChatAvatar name={state.peer?.name} size={32} />
+                  </span>
+                  <span className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</span>
+                  {state.screen && <MonitorUp size={14} className="callcard-mini-share" aria-label="Sharing your screen" />}
+                  {state.muted && <MicOff size={14} className="callcard-mini-muted" aria-label="Muted" />}
+                </button>
+                <button type="button" className="callcard-btn is-decline" onClick={api.hangUp} aria-label="Hang up">
+                  <HangUpIcon />
+                </button>
+              </>
+            ) : (
+            <>
             <div className="callcard-who">
               <span className="callcard-av">
                 {ringing && (
@@ -799,7 +937,9 @@ const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number
               </span>
               <div className="callcard-text">
                 <div className="callcard-name">{state.peer?.name || "Call"}</div>
-                <div className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</div>
+                <div className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>
+                  {state.screen && state.phase === "active" && !state.reconnecting ? `Sharing screen · ${status}` : status}
+                </div>
               </div>
             </div>
 
@@ -816,6 +956,7 @@ const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number
                   </>
                 ) : (
                   <>
+                    <CardViewButtons onMinimize={() => api.setView("mini")} onExpand={() => api.setView("window")} />
                     <button
                       type="button"
                       className={`callcard-btn is-mute${state.camera ? " is-on" : ""}`}
@@ -826,6 +967,19 @@ const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number
                     >
                       {state.camera ? <Video size={19} /> : <VideoOff size={19} />}
                     </button>
+                    {canShareScreen() && (
+                      <button
+                        type="button"
+                        className={`callcard-btn is-mute${state.screen ? " is-sharing" : ""}`}
+                        onClick={api.toggleScreen}
+                        disabled={state.phase !== "active"}
+                        aria-label={state.screen ? "Stop sharing screen" : "Share screen"}
+                        aria-pressed={state.screen}
+                        title={state.screen ? "Stop sharing" : "Share screen"}
+                      >
+                        {state.screen ? <MonitorOff size={19} /> : <MonitorUp size={19} />}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`callcard-btn is-mute${state.muted ? " is-on" : ""}`}
@@ -844,9 +998,12 @@ const CallCard: React.FC<{ api: CallApi; levelRef: React.MutableRefObject<number
                 )}
               </div>
             )}
+            </>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
+      </motion.div>
     </div>
   );
 };
@@ -865,14 +1022,32 @@ const VideoEl: React.FC<{ stream: MediaStream | null; className: string; mirror?
   return <video ref={ref} className={`${className}${mirror ? " is-mirror" : ""}`} autoPlay playsInline muted />;
 };
 
-const VideoStage: React.FC<{ api: CallApi; remote: MediaStream | null; preview: MediaStream | null }> = ({ api, remote, preview }) => {
+const VideoStage: React.FC<{
+  api: CallApi;
+  remote: MediaStream | null;
+  preview: MediaStream | null;
+  screen: MediaStream | null;
+  levelRef: React.MutableRefObject<number>;
+}> = ({ api, remote, preview, screen, levelRef }) => {
   const { state } = api;
   const [now, setNow] = useState(Date.now());
+  const ringRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(t);
   }, []);
+  // the ring around their face follows their voice (while their camera is off)
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      if (ringRef.current) ringRef.current.style.transform = `scale(${1 + levelRef.current * 0.3})`;
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [levelRef]);
   const theirVideo = state.remoteCamera && !!remote && remote.getVideoTracks().length > 0;
+  const theirScreen = theirVideo && state.remoteScreen;
   const status =
     state.phase === "outgoing"
       ? state.notice || "Calling…"
@@ -886,33 +1061,95 @@ const VideoStage: React.FC<{ api: CallApi; remote: MediaStream | null; preview: 
     <DraggableStage
       expanded={state.expanded}
       className={`vstage${state.expanded ? " is-full" : ""}`}
-      ariaLabel={`Video call with ${state.peer?.name || "user"}`}
+      ariaLabel={`${state.media === "video" ? "Video" : "Voice"} call with ${state.peer?.name || "user"}`}
     >
       {theirVideo ? (
-        <VideoEl stream={remote} className="vstage-remote" />
+        <VideoEl stream={remote} className={`vstage-remote${theirScreen ? " is-screen" : ""}`} />
       ) : (
         <div className="vstage-placeholder">
-          <ChatAvatar name={state.peer?.name} size={state.expanded ? 132 : 92} />
-          {state.phase === "active" && !state.remoteCamera && <span>Camera off</span>}
+          <span className="vstage-av">
+            {state.phase === "active" && <span ref={ringRef} className="vstage-level" />}
+            <ChatAvatar name={state.peer?.name} size={state.expanded ? 132 : 92} />
+          </span>
+          {state.phase === "active" && !state.remoteCamera && state.media === "video" && <span>Camera off</span>}
         </div>
       )}
+      <div className="vstage-win">
+        <button type="button" className="vstage-winbtn" onClick={() => api.setView("pill")} aria-label="Minimize call" title="Minimize">
+          <Minus size={18} />
+        </button>
+      </div>
       <div className="vstage-top">
-        <div className="vstage-name">{state.peer?.name || "Video call"}</div>
+        <div className="vstage-name">{state.peer?.name || (state.media === "video" ? "Video call" : "Voice call")}</div>
         <div className={`vstage-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</div>
       </div>
-      {state.camera && preview && <VideoEl stream={preview} className="vstage-local" mirror />}
+      {state.screen && screen ? (
+        <VideoEl stream={screen} className="vstage-local is-screen" />
+      ) : (
+        state.camera && preview && <VideoEl stream={preview} className="vstage-local" mirror />
+      )}
+      {(theirScreen || state.screen) && (
+        <div className={`vstage-chip${state.screen ? " is-me" : ""}`} role="status">
+          <MonitorUp size={14} />
+          {state.screen ? (
+            <>
+              <span className="vstage-chip-text">You're sharing your screen</span>
+              <button type="button" onClick={api.toggleScreen}>
+                Stop
+              </button>
+            </>
+          ) : (
+            <span className="vstage-chip-text">{state.peer?.name || "They"} is sharing their screen</span>
+          )}
+        </div>
+      )}
       <div className="vstage-controls">
-        <button type="button" className={`vstage-btn${state.muted ? " is-on" : ""}`} onClick={api.toggleMute} aria-label={state.muted ? "Unmute" : "Mute"} aria-pressed={state.muted}>
+        <button
+          type="button"
+          className={`vstage-btn${state.muted ? " is-off" : ""}`}
+          onClick={api.toggleMute}
+          aria-label={state.muted ? "Unmute" : "Mute"}
+          aria-pressed={state.muted}
+          data-tip={state.muted ? "Unmute" : "Mute"}
+        >
           {state.muted ? <MicOff size={21} /> : <Mic size={21} />}
         </button>
-        <button type="button" className={`vstage-btn${!state.camera ? " is-on" : ""}`} onClick={api.toggleCamera} aria-label={state.camera ? "Turn camera off" : "Turn camera on"} aria-pressed={state.camera}>
+        <button
+          type="button"
+          className={`vstage-btn${!state.camera ? " is-off" : ""}`}
+          onClick={api.toggleCamera}
+          aria-label={state.camera ? "Turn camera off" : "Turn camera on"}
+          aria-pressed={state.camera}
+          data-tip={state.camera ? "Turn camera off" : "Turn camera on"}
+        >
           {state.camera ? <Video size={21} /> : <VideoOff size={21} />}
         </button>
+        {canShareScreen() && (
+          <button
+            type="button"
+            className={`vstage-btn${state.screen ? " is-sharing" : ""}`}
+            onClick={api.toggleScreen}
+            disabled={state.phase !== "active"}
+            aria-label={state.screen ? "Stop sharing screen" : "Share screen"}
+            aria-pressed={state.screen}
+            data-tip={state.screen ? "Stop sharing" : "Share screen"}
+          >
+            {state.screen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
+          </button>
+        )}
+        <span className="vstage-sep" aria-hidden="true" />
         <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" />
-        <button type="button" className="vstage-btn" onClick={api.toggleExpanded} aria-label={state.expanded ? "Exit full screen" : "Full screen"}>
+        <button
+          type="button"
+          className="vstage-btn"
+          onClick={api.toggleExpanded}
+          aria-label={state.expanded ? "Exit full screen" : "Full screen"}
+          data-tip={state.expanded ? "Exit full screen" : "Full screen"}
+        >
           {state.expanded ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
         </button>
-        <button type="button" className="vstage-btn is-hangup" onClick={api.hangUp} aria-label="Hang up">
+        <span className="vstage-sep" aria-hidden="true" />
+        <button type="button" className="vstage-btn is-hangup" onClick={api.hangUp} aria-label="Hang up" data-tip="Hang up">
           <HangUpIcon />
         </button>
       </div>

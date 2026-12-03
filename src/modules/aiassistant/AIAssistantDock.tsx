@@ -1,5 +1,5 @@
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Grid, Tooltip } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
 import type { Transition } from "framer-motion";
@@ -87,6 +87,25 @@ export default function AIAssistantDock() {
   }, [openBox, minimized, hideDock, suggestions.length]);
 
   const dockVisible = !hideDock && !openBox && !minimized && !maximized;
+  const minPillVisible = !!openBox && minimized && !maximized && !hideByRoute;
+  const minPillRef = useRef<HTMLButtonElement | null>(null);
+
+  // The messenger button sits just left of whatever this corner shows (modules/chat/chatPanel.css
+  // reads --ai-dock-space): the capsule at its current width, the minimised pill, or nothing.
+  useEffect(() => {
+    const space = dockVisible
+      ? (hovered ? hoveredWidth : idleWidth) + 12
+      : minPillVisible
+        ? (minPillRef.current?.offsetWidth || 190) + 12
+        : 0;
+    document.documentElement.style.setProperty("--ai-dock-space", `${space}px`);
+  }, [dockVisible, minPillVisible, hovered, hoveredWidth, idleWidth, openBox]);
+  useEffect(
+    () => () => {
+      document.documentElement.style.removeProperty("--ai-dock-space");
+    },
+    [],
+  );
 
   const activeMinLabel =
     openBox === "ticket" ? "Ticket Assistant" : "AI Assistant";
@@ -100,10 +119,9 @@ export default function AIAssistantDock() {
   return (
     <>
       <style>{`
-        /* --chat-dock-space: room for the messenger button in the corner (modules/chat/chatPanel.css) */
         .dbl-dock {
           position: fixed;
-          right: calc(18px + var(--chat-dock-space, 0px));
+          right: 18px;
           bottom: 28px;
           z-index: 2500;
         }
@@ -184,7 +202,7 @@ export default function AIAssistantDock() {
 
         .dbl-min-pill {
           position: fixed;
-          right: calc(18px + var(--chat-dock-space, 0px));
+          right: 18px;
           bottom: 18px;
           height: 56px;
           padding: 0 18px;
@@ -359,8 +377,9 @@ export default function AIAssistantDock() {
 
       {/* MINIMIZED PILL */}
       <AnimatePresence>
-        {openBox && minimized && !maximized && !hideByRoute && (
+        {minPillVisible && (
           <motion.button
+            ref={minPillRef}
             className="dbl-min-pill"
             type="button"
             onClick={() => setMinimized(false)}

@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Tooltip, message as toast } from "antd";
-import { MessageCirclePlus, MessagesSquare, Search, Users, WifiOff, X } from "lucide-react";
+import { MessageCirclePlus, MessagesSquare, Search, Users, WifiOff } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
+import { IConversation } from "../types/chatTypes";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
 import {
+  useGetChatConversationQuery,
   useGetChatInboxQuery,
   useGetChatMeQuery,
   useGetChatUnreadQuery,
@@ -15,6 +17,7 @@ import { usePresence } from "../hooks/usePresence";
 import ConversationList from "../components/ConversationList";
 import ConversationView from "../components/ConversationView";
 import NewChatModal from "../components/NewChatModal";
+import WindowControls, { WindowActions } from "../components/WindowControls";
 import "../chat.css";
 
 // lists whose scrollbar shows only while they scroll (see chat.css)
@@ -34,13 +37,18 @@ type Props = {
   embedded?: boolean;
   /** asks the window to open a chat (`at` makes the same chat openable again) */
   openConversation?: { id: number; at: number } | null;
-  onClose?: () => void;
+  /** the floating window's minimise / expand / close */
+  windowActions?: WindowActions;
+  /** tells the window which chat is open (its minimised pill shows it) */
+  onActiveChange?: (conversation: IConversation | null) => void;
+  /** the window is minimised: the open chat stays, but isn't being looked at */
+  hidden?: boolean;
 };
 
 /* The messenger: chats on the left, the open chat on the right (one at a time when narrow).
    Lives in the floating window beside the AI Assistant (ChatPanel); /chat-standalone?c=<id>
    still opens it full screen. */
-export default function ChatPage({ embedded = false, openConversation = null, onClose }: Props) {
+export default function ChatPage({ embedded = false, openConversation = null, windowActions, onActiveChange, hidden = false }: Props) {
   const dispatch = useAppDispatch();
   const [params, setParams] = useSearchParams();
   const urlActive = Number(params.get("c")) || null;
@@ -83,12 +91,13 @@ export default function ChatPage({ embedded = false, openConversation = null, on
     if (embedded && openConversation) setActiveId(openConversation.id);
   }, [embedded, openConversation]);
 
+  // the chat being looked at: its new messages count as read (not while the window is minimised)
   useEffect(() => {
-    dispatch(setActiveConversation(activeId));
+    dispatch(setActiveConversation(hidden ? null : activeId));
     return () => {
       dispatch(setActiveConversation(null));
     };
-  }, [activeId, dispatch]);
+  }, [activeId, hidden, dispatch]);
 
   const open = (id: number | null) => {
     setActiveId(id);
@@ -109,6 +118,16 @@ export default function ChatPage({ embedded = false, openConversation = null, on
       (c) => c.title.toLowerCase().includes(q) || (c.other_user?.employee_id || "").toLowerCase().includes(q)
     );
   }, [inboxRes, search, filter]);
+
+  // the open chat: from the chat list, or (a chat just started, not listed yet) from its details
+  const { data: activeDetails } = useGetChatConversationQuery(activeId || 0, { skip: !activeId });
+  const activeConv = useMemo(
+    () => (inboxRes?.data || []).find((c) => c.id === activeId) || (activeDetails?.data?.id === activeId ? activeDetails.data : null) || null,
+    [inboxRes, activeId, activeDetails],
+  );
+  useEffect(() => {
+    onActiveChange?.(activeConv);
+  }, [activeConv, onActiveChange]);
 
   // who is online among the people in my chats (the dots on the list)
   usePresence((inboxRes?.data || []).map((c) => c.other_user?.id));
@@ -148,13 +167,7 @@ export default function ChatPage({ embedded = false, openConversation = null, on
                   <Users size={17} />
                 </button>
               </Tooltip>
-              {onClose && (
-                <Tooltip title="Close">
-                  <button type="button" className="hdchat-icon-btn hdchat-round hdchat-soft hdchat-close" onClick={onClose} aria-label="Close messages">
-                    <X size={17} />
-                  </button>
-                </Tooltip>
-              )}
+              {windowActions && <WindowControls {...windowActions} className="is-side" />}
             </div>
           </div>
           <div className="hdchat-filters" role="tablist" aria-label="Show chats">
@@ -204,15 +217,19 @@ export default function ChatPage({ embedded = false, openConversation = null, on
             onBack={() => open(null)}
             onMessagePerson={messagePerson}
             overlayRoot={root}
-            preview={(inboxRes?.data || []).find((c) => c.id === activeId)}
+            preview={activeConv || undefined}
+            hidden={hidden}
+            windowControls={windowActions ? <WindowControls {...windowActions} className="is-head" canMinimize /> : null}
           />
         ) : (
+          <>
+          {windowActions && <WindowControls {...windowActions} className="is-float" />}
           <div className="hdchat-welcome">
             <span className="hdchat-welcome-icon" aria-hidden="true">
               <MessagesSquare size={34} />
             </span>
             <h2>DBL Helpdesk Messenger</h2>
-            <p>Message or call anyone in DBL Group, one-to-one or in groups. Calls ring on their phone too.</p>
+            <p>Chat, voice call or video call anyone in DBL Group, one-to-one or in a group.</p>
             <div className="hdchat-welcome-actions">
               <button type="button" className="hdchat-pill is-primary" onClick={() => setModal("direct")}>
                 <MessageCirclePlus size={16} /> New chat
@@ -222,6 +239,7 @@ export default function ChatPage({ embedded = false, openConversation = null, on
               </button>
             </div>
           </div>
+          </>
         )}
       </main>
 
