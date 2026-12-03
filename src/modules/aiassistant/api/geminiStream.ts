@@ -1,6 +1,10 @@
 
 import { TOKEN } from "../../../helper/constant";
 export type FuncMsg = { role: "user" | "model"; content: string };
+/** Today's AI allowance from the server (see Backend common/ai-usage.js). */
+export type AiUsage = { used: number; limit: number; remaining: number };
+/** An error from the AI endpoint; code "daily_limit" when today's allowance is used up. */
+export type AiError = Error & { code?: string; usage?: AiUsage };
 
 type StreamArgs = {
   url: string;
@@ -19,8 +23,23 @@ type StreamArgs = {
 
   onText: (chunk: string) => void;
   onDone: () => void;
-  onError: (e: Error) => void;
+  onError: (e: AiError) => void;
+  /** today's allowance, sent as the answer starts */
+  onUsage?: (usage: AiUsage) => void;
 };
+
+/** Today's AI allowance: { chat, ticket }, or null if it can't be read. */
+export async function fetchAiUsage(url: string): Promise<{ chat: AiUsage; ticket: AiUsage } | null> {
+  try {
+    const token = localStorage.getItem(TOKEN);
+    const res = await fetch(url, { headers: token ? { Authorization: token } : {} });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body?.data || null;
+  } catch {
+    return null;
+  }
+}
 
 function isMyAssetsIntent(text = "") {
   const s = text.toLowerCase();
@@ -80,6 +99,7 @@ export async function streamChatWithGemini(args: StreamArgs) {
     onText,
     onDone,
     onError,
+    onUsage,
   } = args;
 
   const roleIdStr = roleId != null ? String(roleId) : "";
@@ -133,8 +153,19 @@ export async function streamChatWithGemini(args: StreamArgs) {
     });
 
     if (!res.ok) {
+      // the server answers errors with JSON { message, code, usage }; show its message, not raw JSON
       const text = await res.text().catch(() => "");
-      throw new Error(text || `HTTP ${res.status}`);
+      let body: { message?: string; code?: string; usage?: AiUsage } | null = null;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = null;
+      }
+      const err: AiError = new Error(body?.message || text || `HTTP ${res.status}`);
+      err.code = body?.code;
+      err.usage = body?.usage;
+      if (body?.usage) onUsage?.(body.usage);
+      throw err;
     }
 
     const reader = res.body?.getReader();
@@ -161,8 +192,9 @@ export async function streamChatWithGemini(args: StreamArgs) {
           const dataStr = dataLines.join("\n");
 
           try {
-            const payload = JSON.parse(dataStr) as { text?: string; done?: boolean };
+            const payload = JSON.parse(dataStr) as { text?: string; done?: boolean; usage?: AiUsage };
 
+            if (payload.usage) onUsage?.(payload.usage);
             if (payload.text) onText(payload.text);
             if (payload.done) {
               onDone();

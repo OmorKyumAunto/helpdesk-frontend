@@ -389,12 +389,14 @@ export const AppLayout = () => {
     {
       key: "tasks",
       label: "Task Manager",
+      shortLabel: "Tasks", // phones: the full labels made the header wider than the screen
       path: "/task/list",
       show: roleId !== 3 && employee_id !== "Assetteam",
     },
     {
       key: "tickets",
       label: "Ticketing System",
+      shortLabel: "Tickets",
       path: "/tickets/list",
       show: employee_id !== "Assetteam",
     },
@@ -741,8 +743,10 @@ export const AppLayout = () => {
           </div>
 
           {/* ── Right: action buttons + profile ── */}
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <Space size={8}>
+          {/* minWidth 0: on a phone this group may shrink, so the page is never wider than the screen
+              (a wider page made the browser clip full-screen overlays such as the messenger) */}
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
+            <Space size={gridBreak.xs ? 6 : 8}>
               {/* Quick action links */}
               {quickActions
                 .filter((a) => a.show)
@@ -753,12 +757,12 @@ export const AppLayout = () => {
                         style={{
                           ...professionalStyles.quickActionButton,
                           height: "2rem",
-                          padding: "0 0.75rem",
+                          padding: gridBreak.xs ? "0 0.55rem" : "0 0.75rem",
                           fontSize: "0.75rem",
                         }}
                         size="small"
                       >
-                        {action.label}
+                        {gridBreak.xs ? action.shortLabel : action.label}
                       </Button>
                     </Tooltip>
                   </Link>

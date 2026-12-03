@@ -1,13 +1,15 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Input, Spin, Empty } from "antd";
 import { Check, Search } from "lucide-react";
 import { useLazyGetChatContactsQuery } from "../api/chatEndPoints";
 import { IChatPerson } from "../types/chatTypes";
 import ChatAvatar from "./ChatAvatar";
 import { usePresence } from "../hooks/usePresence";
+import { useAppSelector } from "../../../app/store/store";
 
 /* Searchable people list. Single mode calls onPick on click; multi mode toggles a selection.
-   The server lists people who are online first, then IT staff. */
+   Fetched fresh each time it opens; people online come first, then IT staff, then by name - and the
+   order follows live presence, so someone who goes offline moves down without a reload. */
 type Props = {
   mode: "single" | "multi";
   onPick?: (person: IChatPerson) => void;
@@ -18,6 +20,7 @@ type Props = {
 };
 
 const ROLE_TAG: Record<number, string> = { 1: "IT Super Admin", 2: "IT Admin", 4: "Unit IT Admin" };
+const IT_STAFF = [1, 2, 4];
 
 const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle, exclude = [], autoFocus }) => {
   const [search, setSearch] = useState("");
@@ -26,14 +29,27 @@ const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle,
 
   useEffect(() => {
     if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => fetchContacts({ search: search.trim(), limit: 40 }, true), search ? 250 : 0);
+    // always fresh (not the cached list from the last time the picker was open)
+    timer.current = window.setTimeout(() => fetchContacts({ search: search.trim(), limit: 40 }), search ? 250 : 0);
     return () => {
       if (timer.current) window.clearTimeout(timer.current);
     };
   }, [search, fetchContacts]);
 
-  const people = (data?.data || []).filter((p) => !exclude.includes(p.id));
-  usePresence(people.map((p) => p.id));
+  const onlineMap = useAppSelector((s) => s.chat.onlineMap);
+  const listed = useMemo(() => (data?.data || []).filter((p) => !exclude.includes(p.id)), [data, exclude]);
+  usePresence(listed.map((p) => p.id));
+  // the same order as the server, with live presence
+  const people = useMemo(
+    () =>
+      [...listed].sort(
+        (a, b) =>
+          Number(!!onlineMap[b.id]) - Number(!!onlineMap[a.id]) ||
+          Number(IT_STAFF.includes(b.role_id || 0)) - Number(IT_STAFF.includes(a.role_id || 0)) ||
+          a.name.localeCompare(b.name),
+      ),
+    [listed, onlineMap],
+  );
   const isSelected = (id: number) => selected.some((p) => p.id === id);
 
   return (

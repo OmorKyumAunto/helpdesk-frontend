@@ -218,9 +218,14 @@ body.hdchat-panel-max .hdchat-preview { display: none !important; }
    takes the whole window, and the button and the AI Assistant step aside while it's open
    (minimise and close are in its chat list's header, see WindowControls). */
 @media (max-width: 760px), (max-height: 640px) {
+  /* the visible area (--app-vtop / --app-vh from useAppScale): with the keyboard open the window
+     shrinks above it, so its header never slides off the top */
   .hdchat-panel,
   .hdchat-panel.is-max {
-    inset: 0;
+    top: var(--app-vtop, 0px);
+    right: 0;
+    bottom: auto;
+    left: 0;
     width: 100%;
     height: var(--app-vh, 100dvh);
     border-radius: 0;

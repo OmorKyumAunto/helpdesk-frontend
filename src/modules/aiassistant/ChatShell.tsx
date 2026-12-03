@@ -1,39 +1,46 @@
-
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Space, Typography, Tooltip } from "antd";
+import React, { useEffect, useRef, useState } from "react";
+import { Input, Tooltip } from "antd";
 import { motion, useReducedMotion } from "framer-motion";
 import type { Transition } from "framer-motion";
 import {
-  PaperPlaneTilt,
-  X,
-  Stop,
-  ArrowsOutSimple,
+  ArrowDown,
   ArrowsInSimple,
+  ArrowsOutSimple,
   Microphone,
+  Minus,
+  NotePencil,
+  PaperPlaneTilt,
+  Sparkle,
+  Stop,
+  X,
 } from "@phosphor-icons/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-const { Text } = Typography;
+/* The AI Assistant's chat window (AIChatBox fills it). A floating card in the corner, or a large
+   centred window when expanded. Light, in the app's style: the AI Assistant capsule's green sparkle,
+   the person's messages in dark bubbles like the messenger, answers on white cards with formatting.
+   With no conversation yet it shows a welcome with suggested questions. The footer says how many AI
+   messages are left today (a daily allowance kept by the server). */
+
 const { TextArea } = Input;
 
 export type ChatRole = "user" | "assistant";
 export type ChatMessage = { id: string; role: ChatRole; content: string; ts: number };
+export type AiUsage = { used: number; limit: number; remaining: number };
 
 export const fmtTime = (ts: number) => {
   try {
     return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(ts));
   } catch {
     const d = new Date(ts);
-    const hh = d.getHours();
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    return `${hh}:${mm}`;
+    return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
   }
 };
 
 function MarkdownBubble({ content }: { content: string }) {
   return (
-    <div className="dbl-md">
+    <div className="aic-md">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -42,20 +49,18 @@ function MarkdownBubble({ content }: { content: string }) {
               {children}
             </a>
           ),
-          code: ({ children, className, ...props }) => {
-            const isBlock = /language-/.test(className || "");
-            return isBlock ? (
-              <pre className="dbl-codeblock">
+          code: ({ children, className, ...props }) =>
+            /language-/.test(className || "") ? (
+              <pre className="aic-codeblock">
                 <code className={className} {...props}>
                   {children}
                 </code>
               </pre>
             ) : (
-              <code className="dbl-code-inline" {...props}>
+              <code className="aic-code" {...props}>
                 {children}
               </code>
-            );
-          },
+            ),
         }}
       >
         {content || ""}
@@ -64,11 +69,19 @@ function MarkdownBubble({ content }: { content: string }) {
   );
 }
 
+const AiMark: React.FC<{ size?: number }> = ({ size = 28 }) => (
+  <span className="aic-mark" style={{ width: size, height: size }} aria-hidden="true">
+    <Sparkle size={Math.round(size * 0.52)} weight="fill" />
+  </span>
+);
+
+// the "…" placeholder the box adds while the answer starts
+const isPlaceholder = (m: ChatMessage) => m.role === "assistant" && ["…", "...", "."].includes((m.content || "").trim());
+
 export default function ChatShell({
   open,
   title,
-  icon,
-  extraHeader,
+  subtitle = "Ask about IT problems, your assets and SOPs",
   messages,
   typing,
   inputValue,
@@ -81,16 +94,17 @@ export default function ChatShell({
   onMaximize,
   onRestore,
   onClose,
-
-  // ✅ Voice props
+  onNewChat,
+  suggestions = [],
+  onSuggestion,
+  usage,
   voiceSupported,
   listening,
   onToggleVoice,
 }: {
   open: boolean;
   title: string;
-  icon: React.ReactNode;
-  extraHeader?: React.ReactNode;
+  subtitle?: string;
   messages: ChatMessage[];
   typing: boolean;
   inputValue: string;
@@ -100,70 +114,49 @@ export default function ChatShell({
   onStop?: () => void;
   onMinimize: () => void;
   onClose: () => void;
-
   maximized?: boolean;
   onMaximize?: () => void;
   onRestore?: () => void;
-
+  /** clears the conversation */
+  onNewChat?: () => void;
+  /** questions offered on the welcome screen */
+  suggestions?: string[];
+  onSuggestion?: (text: string) => void;
+  /** today's allowance; null while unknown */
+  usage?: AiUsage | null;
   voiceSupported: boolean;
   listening: boolean;
   onToggleVoice: () => void;
 }) {
-  const prefersReducedMotion = useReducedMotion();
-
-  const spring: Transition = prefersReducedMotion
-    ? { type: "tween", duration: 0 }
-    : { type: "spring", stiffness: 520, damping: 36 };
-
+  const reduceMotion = useReducedMotion();
+  const spring: Transition = reduceMotion ? { type: "tween", duration: 0 } : { type: "spring", stiffness: 480, damping: 36 };
   const bodyRef = useRef<HTMLDivElement>(null);
-
-  // Keep “stick to bottom” only when user is near bottom
-  const stickRef = useRef(true);
-
+  const stickRef = useRef(true); // keep to the bottom only while the person is near it
   const [showJump, setShowJump] = useState(false);
   const [focused, setFocused] = useState(false);
 
-  const isNearBottom = () => {
-    const el = bodyRef.current;
-    if (!el) return true;
-    const threshold = 90;
-    return el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
-  };
-
   const scrollToBottom = () => {
     const el = bodyRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  };
-
-  // Message grouping
-  const groupPos = (idx: number) => {
-    const cur = messages[idx];
-    const prev = messages[idx - 1];
-    const next = messages[idx + 1];
-    const starts = !prev || prev.role !== cur.role;
-    const ends = !next || next.role !== cur.role;
-    return { starts, ends };
+    if (el) el.scrollTop = el.scrollHeight;
   };
 
   useEffect(() => {
     const el = bodyRef.current;
     if (!el) return;
-
     const onScroll = () => {
-      const near = isNearBottom();
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
       stickRef.current = near;
       setShowJump(!near);
     };
-
     el.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => el.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [open, maximized]);
 
+  const lastText = messages[messages.length - 1]?.content;
   useEffect(() => {
     if (stickRef.current) scrollToBottom();
-  }, [messages.length, typing]);
+  }, [messages.length, lastText, typing]);
 
   useEffect(() => {
     scrollToBottom();
@@ -171,7 +164,7 @@ export default function ChatShell({
     setShowJump(false);
   }, [maximized]);
 
-  // ESC to close expanded
+  // Esc restores the expanded window
   useEffect(() => {
     if (!maximized || !onRestore) return;
     const onKey = (e: KeyboardEvent) => {
@@ -183,638 +176,325 @@ export default function ChatShell({
 
   if (!open) return null;
 
-  // Enter = send, Shift+Enter = newline
-  const onComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== "Enter") return;
-    if (e.shiftKey) return;
+  const outOfMessages = !!usage && usage.remaining <= 0;
+  const shown = messages.filter((m) => !(typing && isPlaceholder(m)));
+  const empty = shown.length === 0 && !typing;
+
+  // Enter sends, Shift+Enter is a new line
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
     e.preventDefault();
     if (typing) onStop?.();
-    else onSend();
+    else if (!outOfMessages) onSend();
   };
 
-  // Hide placeholder assistant message like "…" while typing
-  const isPlaceholderAssistant = (m: ChatMessage) => {
-    if (m.role !== "assistant") return false;
-    const c = (m.content || "").trim();
-    return c === "…" || c === "..." || c === "." || c === "";
-  };
+  const usageText = usage
+    ? usage.remaining <= 0
+      ? "No AI messages left today · more tomorrow"
+      : `${usage.remaining} of ${usage.limit} messages left today`
+    : "";
 
-  const ChatCard = useMemo(
-    () => (
-      <>
-        <div className="dbl-chat-header">
-          <div className="dbl-chat-title">
-            <div className="dbl-chat-icon">{icon}</div>
-            <div className="dbl-chat-title-text">
-              <Text strong className="dbl-title">
-                {title}
-              </Text>
-              <div className="dbl-subtitle">DBL Group IT • Assistant</div>
-            </div>
-          </div>
-
-          <div className="dbl-header-actions">
-            {extraHeader}
-            <Space>
-              {onMaximize && onRestore && (
-                <Tooltip title={maximized ? "Restore" : "Expand"} placement="bottom">
-                  <Button
-                    size="small"
-                    className="dbl-control"
-                    onClick={maximized ? onRestore : onMaximize}
-                    aria-label={maximized ? "Restore" : "Expand"}
-                  >
-                    {maximized ? <ArrowsInSimple size={14} /> : <ArrowsOutSimple size={14} />}
-                  </Button>
-                </Tooltip>
-              )}
-
-              <Tooltip title="Minimize" placement="bottom">
-                <Button size="small" className="dbl-control" onClick={onMinimize} disabled={!!maximized}>
-                  —
-                </Button>
-              </Tooltip>
-
-              <Tooltip title="Close" placement="bottom">
-                <Button size="small" className="dbl-control" onClick={onClose} icon={<X size={14} />} />
-              </Tooltip>
-            </Space>
-          </div>
+  const card = (
+    <>
+      <header className="aic-head">
+        <div className="aic-who">
+          <span className="aic-head-mark">
+            <AiMark size={40} />
+            <i className="aic-online" aria-hidden="true" />
+          </span>
+          <span className="aic-who-text">
+            <strong>{title}</strong>
+            <span>{subtitle}</span>
+          </span>
         </div>
+        <div className="aic-head-actions">
+          {onNewChat && (
+            <Tooltip title="New chat">
+              <button type="button" className="aic-icon" onClick={onNewChat} aria-label="New chat">
+                <NotePencil size={17} />
+              </button>
+            </Tooltip>
+          )}
+          {onMaximize && onRestore && (
+            <Tooltip title={maximized ? "Restore" : "Expand"}>
+              <button type="button" className="aic-icon" onClick={maximized ? onRestore : onMaximize} aria-label={maximized ? "Restore" : "Expand"}>
+                {maximized ? <ArrowsInSimple size={17} /> : <ArrowsOutSimple size={17} />}
+              </button>
+            </Tooltip>
+          )}
+          {!maximized && (
+            <Tooltip title="Minimize">
+              <button type="button" className="aic-icon" onClick={onMinimize} aria-label="Minimize">
+                <Minus size={17} />
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip title="Close">
+            <button type="button" className="aic-icon is-close" onClick={onClose} aria-label="Close">
+              <X size={17} />
+            </button>
+          </Tooltip>
+        </div>
+      </header>
 
-        <div className="dbl-chat-body" ref={bodyRef}>
-          <div className="dbl-chat-inner">
-            {messages.map((m, idx) => {
-              if (typing && isPlaceholderAssistant(m)) return null;
-
-              const { starts, ends } = groupPos(idx);
-
+      <div className="aic-body" ref={bodyRef}>
+        {empty ? (
+          <div className="aic-welcome">
+            <AiMark size={64} />
+            <h3>How can I help today?</h3>
+            <p>Ask about an IT problem, your assets or a company SOP. English, Bangla or Banglish all work.</p>
+            {suggestions.length > 0 && (
+              <div className="aic-suggestions">
+                {suggestions.map((s) => (
+                  <button type="button" key={s} className="aic-suggestion" onClick={() => onSuggestion?.(s)} disabled={outOfMessages}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="aic-thread">
+            {shown.map((m, i) => {
+              const prev = shown[i - 1];
+              const next = shown[i + 1];
+              const starts = !prev || prev.role !== m.role;
+              const ends = !next || next.role !== m.role;
               return (
-                <div key={m.id} className={`dbl-msg-row ${m.role}`}>
-                  <div className="dbl-msg-col">
-                    <div className={`dbl-bubble ${m.role} ${starts ? "start" : ""} ${ends ? "end" : ""}`}>
-                      {m.role === "assistant" ? <MarkdownBubble content={m.content} /> : <span>{m.content}</span>}
+                <div key={m.id} className={`aic-row is-${m.role}${starts ? " starts" : ""}`}>
+                  {m.role === "assistant" && <span className="aic-row-mark">{starts && <AiMark size={26} />}</span>}
+                  <div className="aic-col">
+                    <div className={`aic-bubble is-${m.role}${starts ? " starts" : ""}${ends ? " ends" : ""}`}>
+                      {m.role === "assistant" ? <MarkdownBubble content={m.content} /> : <span className="aic-user-text">{m.content}</span>}
                     </div>
-
-                    {ends && <div className={`dbl-ts ${m.role}`}>{fmtTime(m.ts)}</div>}
+                    {ends && <div className="aic-time">{fmtTime(m.ts)}</div>}
                   </div>
                 </div>
               );
             })}
-
-            {typing && (
-              <div className="dbl-msg-row assistant">
-                <div className="dbl-msg-col">
-                  <div className="dbl-bubble assistant dbl-typing-bubble" aria-label="Assistant typing">
-                    <span className="dbl-typing-dots">
-                      <span className="dot" />
-                      <span className="dot" />
-                      <span className="dot" />
-                    </span>
-                    <span className="dbl-typing-label">Thinking</span>
+            {typing && shown[shown.length - 1]?.role !== "assistant" && (
+              <div className="aic-row is-assistant starts">
+                <span className="aic-row-mark">
+                  <AiMark size={26} />
+                </span>
+                <div className="aic-col">
+                  <div className="aic-bubble is-assistant starts ends aic-typing" aria-label="The assistant is writing">
+                    <i />
+                    <i />
+                    <i />
                   </div>
-                  <div className="dbl-ts assistant">{fmtTime(Date.now())}</div>
                 </div>
               </div>
             )}
           </div>
+        )}
+        {showJump && (
+          <button type="button" className="aic-jump" onClick={scrollToBottom} aria-label="Jump to the latest message">
+            <ArrowDown size={14} weight="bold" /> Latest
+          </button>
+        )}
+      </div>
 
-          {showJump && (
-            <button className="dbl-jump" onClick={scrollToBottom} aria-label="Jump to latest">
-              ↓ New
-            </button>
-          )}
-        </div>
-
-        <div className="dbl-chat-footer">
-          <div className="dbl-composer">
-            {/* ✅ Voice button */}
-            <Tooltip
-              title={
-                !voiceSupported ? "Voice not supported" : listening ? "Stop voice input" : "Voice input"
-              }
-              placement="top"
-            >
-              <Button
-                className={`dbl-composer-btn ${listening ? "dbl-voice-stop" : ""}`}
+      <footer className="aic-foot">
+        {outOfMessages ? (
+          <div className="aic-limit" role="status">
+            You've used all {usage?.limit} AI messages for today. You can ask again tomorrow.
+          </div>
+        ) : (
+          <div className={`aic-composer${focused ? " is-focus" : ""}`}>
+            <Tooltip title={!voiceSupported ? "Voice input isn't supported in this browser" : listening ? "Stop voice input" : "Voice input"}>
+              <button
+                type="button"
+                className={`aic-mic${listening ? " is-on" : ""}`}
                 onClick={onToggleVoice}
                 disabled={!voiceSupported || typing}
                 aria-label={listening ? "Stop voice input" : "Start voice input"}
               >
-                {listening ? <Stop size={18} weight="bold" /> : <Microphone size={18} weight="bold" />}
-              </Button>
+                {listening ? <Stop size={16} weight="fill" /> : <Microphone size={18} />}
+              </button>
             </Tooltip>
-
-            <div className={`dbl-composer-box ${focused ? "is-focus" : ""}`}>
-              <TextArea
-                className="dbl-input"
-                value={inputValue}
-                onChange={(e) => onInputChange(e.target.value)}
-                onKeyDown={onComposerKeyDown}
-                onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
-                placeholder={inputPlaceholder}
-                autoSize={{ minRows: 1, maxRows: maximized ? 6 : 4 }}
-                allowClear={false}
-              />
-
-              {focused && (
-                <div className="dbl-composer-hint">
-                  <span>Enter</span> send • <span>Shift+Enter</span> new line
-                </div>
-              )}
-            </div>
-
-            <Tooltip title={typing ? "Stop" : "Send"} placement="top">
-              <Button
-                type="primary"
-                className="dbl-send"
+            <TextArea
+              className="aic-input"
+              value={inputValue}
+              onChange={(e) => onInputChange(e.target.value)}
+              onKeyDown={onKeyDown}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              placeholder={inputPlaceholder}
+              autoSize={{ minRows: 1, maxRows: maximized ? 6 : 4 }}
+              maxLength={2000}
+            />
+            <Tooltip title={typing ? "Stop" : "Send"}>
+              <button
+                type="button"
+                className={`aic-send${typing ? " is-stop" : ""}`}
                 onClick={typing ? onStop : onSend}
+                disabled={typing ? !onStop : !inputValue.trim()}
                 aria-label={typing ? "Stop" : "Send"}
-                disabled={typing ? !onStop : false}
               >
-                {typing ? <Stop size={18} weight="fill" /> : <PaperPlaneTilt size={18} weight="fill" />}
-              </Button>
+                {typing ? <Stop size={16} weight="fill" /> : <PaperPlaneTilt size={18} weight="fill" />}
+              </button>
             </Tooltip>
           </div>
+        )}
+        <div className="aic-foot-line">
+          <span className={usage && usage.remaining > 0 && usage.remaining <= 5 ? "is-low" : undefined}>{usageText}</span>
+          {focused && !outOfMessages && <span className="aic-keys">Enter to send · Shift+Enter for a new line</span>}
         </div>
-      </>
-    ),
-    [
-      icon,
-      title,
-      extraHeader,
-      messages,
-      typing,
-      inputValue,
-      inputPlaceholder,
-      maximized,
-      focused,
-      voiceSupported,
-      listening,
-      onToggleVoice,
-      onClose,
-      onInputChange,
-      onMaximize,
-      onMinimize,
-      onRestore,
-      onSend,
-      onStop,
-    ]
+      </footer>
+    </>
   );
 
   return (
     <>
       <style>{`
-        :root{
-          --card: rgba(255,255,255,0.78);
-          --card2: rgba(255,255,255,0.64);
-          --border: rgba(15,23,42,0.10);
-          --text: rgba(15,23,42,0.92);
-          --muted: rgba(15,23,42,0.58);
-
-          --shadow: 0 26px 90px rgba(2,6,23,0.18);
-          --shadow2: 0 10px 28px rgba(2,6,23,0.10);
-          --overlay: rgba(2,6,23,0.26);
-
-          --radius: 22px;
-          --blue1:#3b82f6;
-          --blue2:#2563eb;
-
-          --glass-blur: 16px;
+        .dbl-chat {
+          position: fixed; right: 18px; bottom: 18px; z-index: 2600;
+          width: min(440px, calc(100vw - 24px)); height: min(680px, calc(var(--app-vh, 100vh) - 36px));
+          display: flex; flex-direction: column; overflow: hidden;
+          border-radius: 26px; background: #fff; border: 1px solid #e6ebe8;
+          box-shadow: 0 30px 80px rgba(15, 23, 42, 0.24), 0 4px 14px rgba(15, 23, 42, 0.08);
+          color: #121826; font-size: 14px;
+        }
+        .dbl-chat-overlay {
+          position: fixed; inset: 0; z-index: 2599; display: grid; place-items: center;
+          background: rgba(15, 23, 42, 0.32); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+        }
+        .dbl-chat.dbl-chat--max {
+          position: relative; right: auto; bottom: auto;
+          width: min(920px, calc(100vw - 48px)); height: min(840px, calc(var(--app-vh, 100vh) - 64px));
         }
 
-        @media (prefers-color-scheme: dark){
-          :root{
-            --card: rgba(17,24,39,0.64);
-            --card2: rgba(17,24,39,0.52);
-            --border: rgba(255,255,255,0.14);
-            --text: rgba(255,255,255,0.92);
-            --muted: rgba(255,255,255,0.66);
-
-            --shadow: 0 34px 110px rgba(0,0,0,0.62);
-            --shadow2: 0 14px 34px rgba(0,0,0,0.35);
-            --overlay: rgba(0,0,0,0.44);
-          }
+        /* header */
+        .aic-head {
+          display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none;
+          padding: 14px 14px 14px 16px;
+          background: linear-gradient(180deg, #eef8f3 0%, #ffffff 100%);
+          border-bottom: 1px solid #edf1ef;
         }
+        .aic-who { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .aic-head-mark { position: relative; flex: none; }
+        .aic-online { position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%; background: #22c55e; border: 2px solid #fff; }
+        .aic-who-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+        .aic-who-text strong { font-size: 15.5px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .aic-who-text span { font-size: 12px; color: #6b7480; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .aic-head-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+        .aic-icon {
+          width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%;
+          display: inline-flex; align-items: center; justify-content: center;
+          background: transparent; color: #4b5563; cursor: pointer; transition: background-color 0.15s, color 0.15s;
+        }
+        .aic-icon:hover { background: rgba(15, 23, 42, 0.06); color: #111827; }
+        .aic-icon.is-close:hover { background: #fdeaea; color: #d64545; }
+        .aic-icon:focus-visible { outline: 2px solid #10b981; outline-offset: 1px; }
 
-        .dbl-chat{
-          position: fixed;
-          right: 18px;
-          bottom: 18px;
-          width: min(420px, 94vw);
-          height: min(640px, 82vh);
-
-          background: var(--card);
-          border: 1px solid var(--border);
-          border-radius: var(--radius);
-          box-shadow: var(--shadow);
-
-          overflow: hidden;
-          display:flex;
-          flex-direction:column;
-          z-index: 2600;
-
-          backdrop-filter: blur(var(--glass-blur));
-          -webkit-backdrop-filter: blur(var(--glass-blur));
+        /* the green sparkle, like the AI Assistant capsule */
+        .aic-mark {
+          display: inline-grid; place-items: center; flex: none; border-radius: 50%; color: #fff;
+          background: linear-gradient(135deg, #10b981, #059669);
+          box-shadow: 0 8px 20px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.4);
         }
 
-        .dbl-chat::before{
-          content:"";
-          position:absolute;
-          inset:0;
-          pointer-events:none;
-          border-radius: var(--radius);
-          background: linear-gradient(
-            180deg,
-            rgba(255,255,255,0.55),
-            rgba(255,255,255,0.10) 38%,
-            rgba(255,255,255,0.06)
-          );
-          opacity: 0.40;
+        /* body */
+        .aic-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; background: #f6f8f7; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+        .aic-body:hover { scrollbar-color: #cdd5d1 transparent; }
+        .aic-thread { display: flex; flex-direction: column; gap: 3px; padding: 18px 16px 12px; max-width: 860px; margin: 0 auto; }
+        .aic-row { display: flex; align-items: flex-start; gap: 8px; }
+        .aic-row.starts { margin-top: 10px; }
+        .aic-row.is-user { justify-content: flex-end; }
+        .aic-row-mark { width: 26px; flex: none; }
+        .aic-col { display: flex; flex-direction: column; min-width: 0; max-width: 84%; }
+        .aic-row.is-user .aic-col { align-items: flex-end; }
+        .aic-bubble { padding: 10px 14px; border-radius: 18px; line-height: 1.55; overflow-wrap: anywhere; }
+        .aic-bubble.is-user { background: #14161f; color: #fff; }
+        .aic-bubble.is-user.starts { border-top-right-radius: 6px; }
+        .aic-bubble.is-assistant { background: #fff; border: 1px solid #e7ece9; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+        .aic-bubble.is-assistant.starts { border-top-left-radius: 6px; }
+        .aic-user-text { white-space: pre-wrap; }
+        .aic-time { margin: 4px 4px 0; font-size: 11px; color: #9aa3ae; }
+
+        /* formatted answers */
+        .aic-md > :first-child { margin-top: 0; }
+        .aic-md > :last-child { margin-bottom: 0; }
+        .aic-md p { margin: 0 0 8px; }
+        .aic-md ul, .aic-md ol { margin: 4px 0 8px; padding-left: 20px; }
+        .aic-md li { margin: 3px 0; }
+        .aic-md h1, .aic-md h2, .aic-md h3, .aic-md h4 { margin: 10px 0 6px; font-size: 14.5px; font-weight: 650; }
+        .aic-md strong { font-weight: 650; }
+        .aic-md a { color: #047857; text-decoration: underline; text-underline-offset: 2px; }
+        .aic-md table { border-collapse: collapse; margin: 6px 0 10px; font-size: 13px; display: block; overflow-x: auto; }
+        .aic-md th, .aic-md td { border: 1px solid #e3e8e5; padding: 6px 9px; text-align: left; }
+        .aic-md th { background: #f3f6f4; font-weight: 600; }
+        .aic-md blockquote { margin: 6px 0; padding: 4px 12px; border-left: 3px solid #a7f3d0; color: #4b5563; }
+        .aic-code { padding: 1px 6px; border-radius: 6px; background: #f1f5f3; font-size: 12.5px; }
+        .aic-codeblock { margin: 6px 0 10px; padding: 10px 12px; border-radius: 12px; background: #0f172a; color: #e2e8f0; font-size: 12.5px; overflow-x: auto; }
+
+        /* writing… */
+        .aic-typing { display: inline-flex; align-items: center; gap: 4px; padding: 14px 16px; }
+        .aic-typing i { width: 7px; height: 7px; border-radius: 50%; background: #10b981; opacity: 0.35; animation: aic-dot 1.2s ease-in-out infinite; }
+        .aic-typing i:nth-child(2) { animation-delay: 0.15s; }
+        .aic-typing i:nth-child(3) { animation-delay: 0.3s; }
+        @keyframes aic-dot { 0%, 100% { opacity: 0.3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+
+        /* welcome */
+        .aic-welcome { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 36px 22px 24px; }
+        .aic-welcome h3 { margin: 8px 0 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; color: #111827; }
+        .aic-welcome p { margin: 0; max-width: 340px; color: #6b7480; font-size: 13.5px; line-height: 1.5; }
+        .aic-suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; max-width: 520px; margin-top: 12px; }
+        .aic-suggestion {
+          padding: 11px 13px; border: 1px solid #e3e9e6; border-radius: 14px; background: #fff;
+          color: #1f2937; font: inherit; font-size: 13px; line-height: 1.35; text-align: left; cursor: pointer;
+          transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
         }
-        @media (prefers-color-scheme: dark){
-          .dbl-chat::before{
-            background: linear-gradient(
-              180deg,
-              rgba(255,255,255,0.14),
-              rgba(255,255,255,0.04) 38%,
-              rgba(255,255,255,0.02)
-            );
-            opacity: 0.55;
-          }
+        .aic-suggestion:hover:not(:disabled) { border-color: #a7f3d0; background: #f0fdf7; transform: translateY(-1px); }
+        .aic-suggestion:disabled { opacity: 0.5; cursor: default; }
+
+        .aic-jump {
+          position: sticky; bottom: 10px; left: 50%; transform: translateX(-50%);
+          display: inline-flex; align-items: center; gap: 5px; margin: 0 auto 6px; padding: 6px 12px;
+          border: 1px solid #e3e9e6; border-radius: 999px; background: #fff; color: #047857;
+          font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
         }
 
-        .dbl-chat-overlay{
-          position: fixed;
-          inset: 0;
-          z-index: 2599;
-          background: var(--overlay);
-          backdrop-filter: blur(2px);
-          -webkit-backdrop-filter: blur(2px);
-          display:flex;
-          align-items:center;
-          justify-content:center;
-          padding: 24px;
+        /* composer */
+        .aic-foot { flex: none; padding: 10px 14px 10px; background: #fff; border-top: 1px solid #edf1ef; }
+        .aic-composer {
+          display: flex; align-items: flex-end; gap: 8px; padding: 6px; border-radius: 22px;
+          background: #f6f8f7; border: 1px solid #e5eae7; transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
         }
-        .dbl-chat--max{
-          position: relative;
-          width: min(920px, 94vw);
-          height: min(740px, 84vh);
-          right:auto;
-          bottom:auto;
+        .aic-composer.is-focus { background: #fff; border-color: #a7f3d0; box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.12); }
+        .aic-input.ant-input, .aic-composer textarea.ant-input {
+          flex: 1; min-width: 0; padding: 8px 4px; border: 0 !important; background: transparent !important;
+          box-shadow: none !important; resize: none; font-size: 14px; line-height: 1.45;
         }
-
-        @media (max-width: 640px){
-          .dbl-chat{ right: 12px; bottom: 12px; width: min(420px, 96vw); height: min(620px, 84vh); }
-          .dbl-chat-overlay{ padding: 12px; }
-          .dbl-chat--max{ width: min(560px, 96vw); height: min(720px, 92vh); border-radius: 18px; }
+        .aic-mic, .aic-send {
+          width: 38px; height: 38px; flex: none; padding: 0; border: 0; border-radius: 50%;
+          display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+          transition: background-color 0.15s, transform 0.15s, opacity 0.15s;
         }
-
-        .dbl-chat-header{
-          height: 66px;
-          padding: 0 14px;
-          background: var(--card2);
-          border-bottom: 1px solid var(--border);
-          display:flex;
-          align-items:center;
-          justify-content:space-between;
-          backdrop-filter: blur(var(--glass-blur));
-          -webkit-backdrop-filter: blur(var(--glass-blur));
-          position: relative;
-          z-index: 1;
+        .aic-mic { background: transparent; color: #4b5563; }
+        .aic-mic:hover:not(:disabled) { background: rgba(15, 23, 42, 0.06); }
+        .aic-mic.is-on { background: #fee2e2; color: #dc2626; }
+        .aic-send { color: #fff; background: linear-gradient(135deg, #10b981, #059669); box-shadow: 0 6px 16px rgba(16, 185, 129, 0.35); }
+        .aic-send:hover:not(:disabled) { transform: translateY(-1px); }
+        .aic-send.is-stop { background: #14161f; box-shadow: none; }
+        .aic-mic:disabled, .aic-send:disabled { opacity: 0.4; cursor: default; transform: none; box-shadow: none; }
+        .aic-foot-line { display: flex; justify-content: space-between; gap: 8px; min-height: 18px; margin-top: 6px; padding: 0 6px; font-size: 11.5px; color: #9aa3ae; }
+        .aic-foot-line .is-low { color: #b45309; font-weight: 600; }
+        .aic-limit {
+          padding: 12px 14px; border-radius: 16px; background: #fff7ed; border: 1px solid #fed7aa;
+          color: #9a3412; font-size: 13px; line-height: 1.45; text-align: center;
         }
 
-        .dbl-chat-title{ display:flex; align-items:center; gap: 12px; min-width:0; }
-        .dbl-chat-icon{
-          width: 42px; height: 42px;
-          border-radius: 16px;
-          background: linear-gradient(135deg, var(--blue1), var(--blue2));
-          color: #fff;
-          display:flex; align-items:center; justify-content:center;
-          box-shadow: 0 16px 30px rgba(37,99,235,0.22);
-          flex: 0 0 auto;
-          position: relative;
-          overflow:hidden;
+        @media (max-width: 640px) {
+          .dbl-chat { right: 8px; left: 8px; bottom: 8px; width: auto; height: min(640px, calc(var(--app-vh, 100vh) - 16px)); border-radius: 22px; }
+          .dbl-chat.dbl-chat--max { width: calc(100vw - 16px); height: calc(var(--app-vh, 100vh) - 16px); }
+          .aic-suggestions { grid-template-columns: 1fr; }
+          .aic-col { max-width: 88%; }
         }
-        .dbl-chat-icon::after{
-          content:"";
-          position:absolute;
-          inset:-40%;
-          background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.45), transparent 55%);
-          transform: rotate(12deg);
-          opacity: 0.65;
-        }
-
-        .dbl-title{ color: var(--text); letter-spacing: -0.2px; font-size: 14px; }
-        .dbl-subtitle{ font-size: 12px; color: var(--muted); font-weight: 700; margin-top: 2px; opacity: 0.92; }
-
-        .dbl-header-actions{ display:flex; align-items:center; gap: 10px; position: relative; z-index: 1; }
-
-        .dbl-control.ant-btn{
-          border: 1px solid rgba(15,23,42,0.06);
-          border-radius: 14px;
-          background: rgba(255,255,255,0.36);
-          box-shadow: none;
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
-        }
-        .dbl-control.ant-btn:hover{ background: rgba(255,255,255,0.52); }
-        @media (prefers-color-scheme: dark){
-          .dbl-control.ant-btn{
-            border: 1px solid rgba(255,255,255,0.10);
-            background: rgba(255,255,255,0.08);
-            color: rgba(255,255,255,0.92);
-          }
-          .dbl-control.ant-btn:hover{ background: rgba(255,255,255,0.12); }
-        }
-
-        .dbl-chat-body{
-          flex: 1;
-          overflow-y: auto;
-          padding: 14px 12px;
-          position: relative;
-          background:
-            radial-gradient(1100px 520px at 14% -10%, rgba(59,130,246,0.14), transparent 60%),
-            radial-gradient(900px 420px at 92% 8%, rgba(147,197,253,0.10), transparent 62%),
-            linear-gradient(180deg, rgba(248,250,252,0.70), rgba(248,250,252,0.52));
-        }
-        @media (prefers-color-scheme: dark){
-          .dbl-chat-body{
-            background:
-              radial-gradient(1100px 520px at 14% -10%, rgba(59,130,246,0.18), transparent 60%),
-              radial-gradient(900px 420px at 92% 8%, rgba(147,197,253,0.12), transparent 62%),
-              linear-gradient(180deg, rgba(2,6,23,0.16), rgba(2,6,23,0.12));
-          }
-        }
-
-        .dbl-msg-row{ display:flex; margin: 8px 0; }
-        .dbl-msg-row.user{ justify-content:flex-end; }
-        .dbl-msg-row.assistant{ justify-content:flex-start; }
-
-        .dbl-msg-col{ max-width: 82%; min-width: 0; }
-        .dbl-chat--max .dbl-msg-col{ max-width: 72%; }
-
-        .dbl-bubble{
-          max-width: 100%;
-          border-radius: 18px;
-          padding: 10px 12px;
-          line-height: 1.65;
-          font-size: 14px;
-          box-shadow: var(--shadow2);
-          overflow: hidden;
-          word-break: break-word;
-        }
-        .dbl-chat--max .dbl-bubble{ font-size: 15px; }
-
-        .dbl-bubble.user{
-          color: #fff;
-          background: linear-gradient(135deg, var(--blue1), var(--blue2));
-          box-shadow: 0 16px 34px rgba(37,99,235,0.22);
-          border: 1px solid rgba(255,255,255,0.16);
-        }
-        .dbl-bubble.assistant{
-          color: var(--text);
-          background: rgba(255,255,255,0.62);
-          border: 1px solid rgba(15,23,42,0.08);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
-        }
-        @media (prefers-color-scheme: dark){
-          .dbl-bubble.assistant{
-            background: rgba(255,255,255,0.07);
-            border: 1px solid rgba(255,255,255,0.12);
-          }
-        }
-
-        /* Grouping */
-        .dbl-bubble.user.start { border-top-right-radius: 18px; }
-        .dbl-bubble.user.end   { border-bottom-right-radius: 12px; }
-        .dbl-bubble.user:not(.start){ border-top-right-radius: 12px; }
-        .dbl-bubble.user:not(.end){ border-bottom-right-radius: 12px; }
-
-        .dbl-bubble.assistant.start { border-top-left-radius: 18px; }
-        .dbl-bubble.assistant.end   { border-bottom-left-radius: 12px; }
-        .dbl-bubble.assistant:not(.start){ border-top-left-radius: 12px; }
-        .dbl-bubble.assistant:not(.end){ border-bottom-left-radius: 12px; }
-
-        .dbl-ts{
-          font-size: 11px;
-          opacity: 0.55;
-          margin-top: 6px;
-          padding: 0 2px;
-          user-select:none;
-        }
-        .dbl-ts.user{ text-align:right; color: rgba(255,255,255,0.86); }
-        .dbl-ts.assistant{ text-align:left; color: var(--muted); }
-
-        .dbl-typing-bubble{
-          display:inline-flex;
-          align-items:center;
-          gap: 10px;
-          padding: 10px 12px;
-          background: rgba(255,255,255,0.54) !important;
-        }
-        @media (prefers-color-scheme: dark){
-          .dbl-typing-bubble{ background: rgba(255,255,255,0.08) !important; }
-        }
-        .dbl-typing-label{
-          font-size: 12px;
-          font-weight: 800;
-          color: var(--muted);
-        }
-        .dbl-typing-dots{ display:inline-flex; gap: 6px; align-items:center; }
-        .dbl-typing-dots .dot{
-          width: 6px; height: 6px;
-          border-radius: 999px;
-          background: rgba(15,23,42,0.45);
-          animation: dotUp 1.05s infinite ease-in-out;
-        }
-        @media (prefers-color-scheme: dark){
-          .dbl-typing-dots .dot{ background: rgba(255,255,255,0.74); }
-        }
-        .dbl-typing-dots .dot:nth-child(2){ animation-delay: 0.14s; }
-        .dbl-typing-dots .dot:nth-child(3){ animation-delay: 0.28s; }
-        @keyframes dotUp{
-          0%, 80%, 100%{ transform: translateY(0); opacity: 0.55; }
-          40%{ transform: translateY(-6px); opacity: 1; }
-        }
-
-        .dbl-jump{
-          position: sticky;
-          bottom: 10px;
-          margin-left: auto;
-          margin-right: 6px;
-          z-index: 5;
-          border: 1px solid var(--border);
-          background: rgba(255,255,255,0.62);
-          color: var(--text);
-          padding: 8px 12px;
-          border-radius: 999px;
-          box-shadow: var(--shadow2);
-          cursor: pointer;
-          font-weight: 850;
-          font-size: 12px;
-          backdrop-filter: blur(14px);
-          -webkit-backdrop-filter: blur(14px);
-          transition: transform .18s ease;
-        }
-        .dbl-jump:hover{ transform: translateY(-1px); }
-        @media (prefers-color-scheme: dark){
-          .dbl-jump{ background: rgba(17,24,39,0.54); }
-        }
-
-        .dbl-chat-footer{
-          padding: 12px;
-          background: var(--card2);
-          border-top: 1px solid var(--border);
-          backdrop-filter: blur(var(--glass-blur));
-          -webkit-backdrop-filter: blur(var(--glass-blur));
-          position: relative;
-          z-index: 1;
-        }
-
-        .dbl-composer{
-          display:flex;
-          gap: 10px;
-          align-items:flex-end;
-        }
-
-        .dbl-composer-btn.ant-btn{
-          height: 48px;
-          width: 52px;
-          border-radius: 16px;
-          border: 1px solid rgba(15,23,42,0.06);
-          background: rgba(255,255,255,0.34);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
-          display:flex;
-          align-items:center;
-          justify-content:center;
-        }
-        .dbl-composer-btn.ant-btn:hover{ background: rgba(255,255,255,0.52); }
-        @media (prefers-color-scheme: dark){
-          .dbl-composer-btn.ant-btn{
-            background: rgba(255,255,255,0.08);
-            border: 1px solid rgba(255,255,255,0.12);
-            color: rgba(255,255,255,0.92);
-          }
-          .dbl-composer-btn.ant-btn:hover{ background: rgba(255,255,255,0.12); }
-        }
-
-        /* ✅ voice stop state */
-        .dbl-voice-stop.ant-btn{
-          background: rgba(239,68,68,0.16) !important;
-          border-color: rgba(239,68,68,0.40) !important;
-          color: rgba(185,28,28,0.95) !important;
-        }
-        @media (prefers-color-scheme: dark){
-          .dbl-voice-stop.ant-btn{
-            background: rgba(239,68,68,0.22) !important;
-            border-color: rgba(239,68,68,0.42) !important;
-          }
-        }
-
-        .dbl-composer-box{
-          flex: 1;
-          padding: 10px 12px;
-          border-radius: 18px;
-          border: 1px solid rgba(15,23,42,0.12);
-          background: rgba(255,255,255,0.58);
-          box-shadow: 0 12px 28px rgba(2,6,23,0.10);
-          backdrop-filter: blur(14px);
-          -webkit-backdrop-filter: blur(14px);
-          transition: box-shadow .18s ease, transform .18s ease, border-color .18s ease;
-        }
-        @media (prefers-color-scheme: dark){
-          .dbl-composer-box{
-            background: rgba(255,255,255,0.07);
-            border: 1px solid rgba(255,255,255,0.12);
-            box-shadow: 0 14px 34px rgba(0,0,0,0.28);
-          }
-        }
-        .dbl-composer-box.is-focus{
-          border-color: rgba(37,99,235,0.40);
-          box-shadow:
-            0 14px 34px rgba(2,6,23,0.12),
-            0 0 0 4px rgba(37,99,235,0.12);
-          transform: translateY(-1px);
-        }
-
-        .dbl-input .ant-input{
-          border: none !important;
-          box-shadow: none !important;
-          background: transparent !important;
-          color: var(--text);
-          font-weight: 650;
-          padding: 0 !important;
-          resize: none;
-        }
-        .dbl-input .ant-input::placeholder{ color: rgba(15,23,42,0.45); }
-        @media (prefers-color-scheme: dark){
-          .dbl-input .ant-input::placeholder{ color: rgba(255,255,255,0.45); }
-        }
-
-        .dbl-composer-hint{
-          margin-top: 6px;
-          font-size: 11px;
-          color: var(--muted);
-          opacity: 0.85;
-          user-select:none;
-        }
-        .dbl-composer-hint span{ font-weight: 900; color: var(--text); }
-
-        .dbl-send.ant-btn{
-          height: 48px;
-          width: 58px;
-          border-radius: 18px;
-          border: 1px solid rgba(255,255,255,0.14);
-          display:flex;
-          align-items:center;
-          justify-content:center;
-          background: linear-gradient(135deg, var(--blue1), var(--blue2));
-          box-shadow: 0 14px 30px rgba(37,99,235,0.22);
-        }
-
-        /* Markdown */
-        .dbl-md { color: var(--text); }
-        .dbl-md :where(p, ul, ol, pre, table){ margin: 0; }
-        .dbl-md p + p{ margin-top: 8px; }
-        .dbl-md ul, .dbl-md ol{ padding-left: 18px; margin-top: 6px; }
-        .dbl-md a{ text-decoration: underline; }
-
-        .dbl-codeblock{
-          margin-top: 10px;
-          padding: 12px;
-          border-radius: 14px;
-          background: rgba(2,6,23,0.06);
-          border: 1px solid rgba(2,6,23,0.10);
-          overflow-x: auto;
-          max-width: 100%;
-        }
-        @media (prefers-color-scheme: dark){
-          .dbl-codeblock{
-            background: rgba(255,255,255,0.08);
-            border: 1px solid rgba(255,255,255,0.12);
-          }
-        }
-        .dbl-codeblock code{
-          white-space: pre-wrap;
-          word-break: break-word;
-        }
-
-        .dbl-code-inline{
-          background: rgba(2,6,23,0.06);
-          border-radius: 8px;
-          padding: 2px 6px;
-        }
-        @media (prefers-color-scheme: dark){
-          .dbl-code-inline{ background: rgba(255,255,255,0.10); }
-        }
-
-        @media (prefers-reduced-motion: reduce){
-          .dbl-typing-dots .dot{ animation: none !important; }
-          .dbl-composer-box, .dbl-jump{ transition: none !important; }
+        @media (prefers-reduced-motion: reduce) {
+          .aic-typing i { animation: none; opacity: 0.7; }
+          .aic-suggestion, .aic-send { transition: none; }
         }
       `}</style>
 
@@ -822,27 +502,28 @@ export default function ChatShell({
         <div className="dbl-chat-overlay" onClick={onRestore}>
           <motion.div
             className="dbl-chat dbl-chat--max"
+            role="dialog"
+            aria-label={title}
             onClick={(e) => e.stopPropagation()}
-            initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.985, y: 10 }}
-            animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.985, y: 10 }}
+            initial={reduceMotion ? false : { opacity: 0, scale: 0.985, y: 10 }}
+            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
             transition={spring}
           >
-            {ChatCard}
+            {card}
           </motion.div>
         </div>
       ) : (
         <motion.div
           className="dbl-chat"
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 16, scale: 0.985 }}
-          animate={prefersReducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
-          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.985 }}
+          role="dialog"
+          aria-label={title}
+          initial={reduceMotion ? false : { opacity: 0, y: 16, scale: 0.985 }}
+          animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
           transition={spring}
         >
-          {ChatCard}
+          {card}
         </motion.div>
       )}
     </>
   );
 }
-

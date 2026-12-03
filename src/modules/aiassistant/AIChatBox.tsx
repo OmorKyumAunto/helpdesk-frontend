@@ -1,19 +1,35 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ChatShell, { ChatMessage } from "./ChatShell";
-import { ChatCircleDots } from "@phosphor-icons/react";
-import { streamChatWithGemini, type FuncMsg } from "./api/geminiStream";
+import { fetchAiUsage, streamChatWithGemini, type AiUsage, type FuncMsg } from "./api/geminiStream";
 import { aiChatUrl } from "../../app/slice/baseQuery";
-import { Button, Tooltip, message as antdMsg } from "antd";
+import { message as antdMsg } from "antd";
 
 const uid = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-// Backend Gemini chat endpoint (replaces the Firebase Cloud Function stream).
+// Backend AI chat endpoint (Claude first, Gemini as fallback - see Backend common/ai.js).
 const STREAM_URL = aiChatUrl;
+const USAGE_URL = aiChatUrl.replace(/\/chat$/, "/usage");
+
+// Offered on the welcome screen. Employees can ask general IT questions and about their own assets;
+// IT staff can also ask about tickets, SOPs and other people's assets.
+const SUGGESTIONS_EMPLOYEE = [
+  "What assets are assigned to me?",
+  "My laptop is running very slow",
+  "Outlook isn't receiving new emails",
+  "How do I connect to the office Wi-Fi?",
+];
+const SUGGESTIONS_STAFF = [
+  "Open tickets from the last 7 days",
+  "Find the SOP for email setup",
+  "What assets are assigned to me?",
+  "A printer shows offline. What should I check?",
+];
+// the old greeting bubble, kept in saved chats; the welcome screen replaces it now
+const OLD_WELCOME = "Hi! I’m DBL AI Assistant 👋";
 
 const SYSTEM_PROMPT = `
 You are DBL AI Assistant for DBL Group IT.
 Be concise, helpful, and practical.
-When asked to draft a ticket, format it with: Title, Description, Steps to Reproduce, Expected, Actual, Impact, Priority.
 `.trim();
 
 /** 🔐 CHANGE THIS to your actual login key */
@@ -21,15 +37,9 @@ const TOKEN_KEY = "token"; // e.g. "TOKEN" or "access_token" etc.
 
 type Mode = "chat" | "assets" | "sop";
 
+// an empty conversation shows the welcome screen (ChatShell)
 function defaultWelcome(): ChatMessage[] {
-  return [
-    {
-      id: uid(),
-      role: "assistant",
-      content: "Hi! I’m DBL AI Assistant 👋",
-      ts: Date.now(),
-    },
-  ];
+  return [];
 }
 
 function storageKey(userId: string) {
@@ -143,7 +153,6 @@ function runClientTool(text: string): ToolResult {
         `**Commands**\n` +
         `- \`/help\` show commands\n` +
         `- \`/clear\` clear chat\n` +
-        `- \`/ticket\` generate a ticket template\n` +
         `- \`/chat <msg>\` force chat\n` +
         `- \`/assets <msg>\` force assets\n` +
         `- \`/employee <msg>\` (alias) employee/profile lookup\n` +
@@ -156,21 +165,6 @@ function runClientTool(text: string): ToolResult {
       handled: true,
       assistantText: "✅ Cleared. How can I help?",
       alsoClear: true,
-    };
-  }
-
-  if (t.startsWith("/ticket")) {
-    return {
-      handled: true,
-      assistantText:
-        `### Ticket Draft\n` +
-        `**Title:** \n\n` +
-        `**Description:** \n\n` +
-        `**Steps to Reproduce:**\n1.\n2.\n3.\n\n` +
-        `**Expected Result:** \n\n` +
-        `**Actual Result:** \n\n` +
-        `**Impact:** \n\n` +
-        `**Priority:** Low / Medium / High / Critical\n`,
     };
   }
 
@@ -235,6 +229,21 @@ export default function AIChatBox({
   const [msgs, setMsgs] = useState<ChatMessage[]>(defaultWelcome);
 
   const [isAdmin] = useState(false);
+  const [usage, setUsage] = useState<AiUsage | null>(null);
+  const roleNum = Number(roleId);
+  const suggestions = roleNum === 1 || roleNum === 2 || roleNum === 4 ? SUGGESTIONS_STAFF : SUGGESTIONS_EMPLOYEE;
+
+  // today's allowance, each time the chat opens
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    fetchAiUsage(USAGE_URL).then((u) => {
+      if (live && u?.chat) setUsage(u.chat);
+    });
+    return () => {
+      live = false;
+    };
+  }, [open]);
   const abortRef = useRef<AbortController | null>(null);
 
   // -------------------- Voice Input --------------------
@@ -355,8 +364,8 @@ export default function AIChatBox({
     try {
       const raw = localStorage.getItem(storageKey(userId));
       if (!raw) return;
-      const parsed = JSON.parse(raw) as ChatMessage[];
-      if (Array.isArray(parsed) && parsed.length) setMsgs(parsed);
+      const parsed = (JSON.parse(raw) as ChatMessage[]).filter((m) => m && m.content !== OLD_WELCOME);
+      if (Array.isArray(parsed)) setMsgs(parsed);
     } catch {}
   }, [userId]);
 
@@ -397,9 +406,11 @@ export default function AIChatBox({
     } catch {}
   };
 
-  const send = async () => {
-    const rawText = input.trim();
+  const send = () => submit(input.trim());
+
+  const submit = async (rawText: string) => {
     if (!rawText || typing) return;
+    if (usage && usage.remaining <= 0) return;
 
     // stop mic silently
     if (listening) {
@@ -528,16 +539,21 @@ export default function AIChatBox({
           )
         );
       },
+      onUsage: setUsage,
       onDone: () => setTyping(false),
       onError: (e) => {
         setTyping(false);
-        setMsgs((p) =>
-          p.map((m) =>
-            m.id === assistantId
-              ? { ...m, content: `⚠️ ${e?.message || "Stream error"}` }
-              : m
-          )
-        );
+        const stopped = e?.message === "Stopped";
+        const content =
+          e?.code === "daily_limit"
+            ? e.message
+            : stopped && full
+              ? `${full}\n\n_Stopped._`
+              : stopped
+                ? "_Stopped._"
+                : `⚠️ ${e?.message || "Something went wrong. Please try again."}`;
+        if (e?.code === "daily_limit" && e.usage) setUsage({ ...e.usage, remaining: 0 });
+        setMsgs((p) => p.map((m) => (m.id === assistantId ? { ...m, content } : m)));
       },
     });
   };
@@ -552,27 +568,19 @@ export default function AIChatBox({
       onMaximize={onMaximize}
       onRestore={onRestore}
       title="DBL AI Assistant"
-      icon={<ChatCircleDots size={18} weight="fill" />}
-      extraHeader={
-        <Tooltip title="Clear chat">
-          <Button
-            size="small"
-            className="dbl-control"
-            onClick={() => {
-              suppressVoiceEndToastRef.current = true;
-              stopVoice();
-              stopStreaming();
-              clearChat();
-            }}
-          >
-            Clear
-          </Button>
-        </Tooltip>
-      }
+      onNewChat={() => {
+        suppressVoiceEndToastRef.current = true;
+        stopVoice();
+        stopStreaming();
+        clearChat();
+      }}
+      suggestions={suggestions}
+      onSuggestion={(text) => void submit(text)}
+      usage={usage}
       messages={msgs}
       typing={typing}
       inputValue={input}
-      inputPlaceholder={listening ? "Listening… speak now" : "Ask me anything…"}
+      inputPlaceholder={listening ? "Listening… speak now" : "Ask about IT, your assets or an SOP…"}
       onInputChange={setInput}
       onSend={send}
       onStop={stopStreaming}

@@ -54,11 +54,25 @@ const applyScale = () => {
   (root.style as unknown as Record<string, string>).zoom = String(scale);
   root.style.setProperty("--app-scale", String(scale));
 
-  // Viewport units resolve against the unzoomed viewport, so `100vh` inside a
-  // zoomed document does not cover the screen. --app-vh is the real screen
-  // height expressed in the zoomed coordinate space; use it wherever a
-  // full-height shell element is needed (see AppLayout's Sider).
-  root.style.setProperty("--app-vh", `${window.innerHeight / scale}px`);
+  applyViewport(scale);
+};
+
+/**
+ * Viewport units resolve against the unzoomed viewport, so `100vh` inside a
+ * zoomed document does not cover the screen. --app-vh is the visible height
+ * expressed in the zoomed coordinate space; use it wherever a full-height
+ * shell element is needed (see AppLayout's Sider, the messenger on phones).
+ *
+ * It follows the visual viewport, which on phones shrinks while the on-screen
+ * keyboard is open; --app-vtop is how far that visible area sits below the top
+ * of the page. A full-screen overlay placed at --app-vtop with height --app-vh
+ * keeps its header in view while typing, instead of being pushed off the top.
+ */
+const applyViewport = (scale = parseFloat(document.documentElement.style.getPropertyValue("--app-scale")) || 1) => {
+  const root = document.documentElement;
+  const vv = window.visualViewport;
+  root.style.setProperty("--app-vh", `${(vv ? vv.height : window.innerHeight) / scale}px`);
+  root.style.setProperty("--app-vtop", `${(vv ? vv.offsetTop : 0) / scale}px`);
 };
 
 /**
@@ -71,10 +85,17 @@ export default function useAppScale() {
 
     window.addEventListener("resize", applyScale);
     window.addEventListener("orientationchange", applyScale);
+    // the visible area changes without a window resize when a phone keyboard opens
+    const vv = window.visualViewport;
+    const onViewport = () => applyViewport();
+    vv?.addEventListener("resize", onViewport);
+    vv?.addEventListener("scroll", onViewport);
 
     return () => {
       window.removeEventListener("resize", applyScale);
       window.removeEventListener("orientationchange", applyScale);
+      vv?.removeEventListener("resize", onViewport);
+      vv?.removeEventListener("scroll", onViewport);
     };
   }, []);
 }
