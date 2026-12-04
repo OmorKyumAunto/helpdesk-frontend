@@ -96,6 +96,8 @@ type CallApi = {
   /** the microphone, camera and speaker in use (or chosen for the next call) */
   devices: DeviceChoice;
   pickDevice: (kind: DeviceKind, deviceId: string) => void;
+  /** the microphone in use (the device menu shows its level) */
+  micRef: React.MutableRefObject<MediaStream | null>;
 };
 
 const IDLE: CallState = {
@@ -259,7 +261,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const createPeer = async (iceServers: RTCIceServer[], stream: MediaStream, role: "caller" | "callee") => {
-    const pc = new RTCPeerConnection({ iceServers });
+    // one network path for voice and video (fewer candidates and relay slots, connects faster)
+    const pc = new RTCPeerConnection({ iceServers, bundlePolicy: "max-bundle" });
     pc.onicecandidate = (e) => {
       if (e.candidate) signal({ type: "ice", candidate: e.candidate.toJSON() });
     };
@@ -851,7 +854,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [cleanup]);
 
   const api = useMemo<CallApi>(
-    () => ({ state, startCall, accept, decline, hangUp, toggleMute, toggleCamera, toggleExpanded, toggleScreen, setView, devices, pickDevice }),
+    () => ({ state, startCall, accept, decline, hangUp, toggleMute, toggleCamera, toggleExpanded, toggleScreen, setView, devices, pickDevice, micRef: localRef }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state, devices],
@@ -1051,7 +1054,7 @@ const CallCard: React.FC<{
                     >
                       {state.muted ? <MicOff size={19} /> : <Mic size={19} />}
                     </button>
-                    <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="card" />
+                    <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="card" mic={api.micRef} />
                     <button type="button" className="callcard-btn is-decline" onClick={api.hangUp} aria-label="Hang up">
                       <HangUpIcon />
                     </button>
@@ -1206,7 +1209,7 @@ const VideoStage: React.FC<{
         )}
         <RequestControlButton rc={rc} available={!!theirScreen} />
         <span className="vstage-sep" aria-hidden="true" />
-        <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" />
+        <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" mic={api.micRef} />
         <button
           type="button"
           className="vstage-btn"

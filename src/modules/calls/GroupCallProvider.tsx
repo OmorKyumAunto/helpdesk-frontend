@@ -110,6 +110,8 @@ type GroupCallApi = {
   /** the microphone, camera and speaker in use (or chosen for the next call) */
   devices: DeviceChoice;
   pickDevice: (kind: DeviceKind, deviceId: string) => void;
+  /** the microphone in use (the device menu shows its level) */
+  micRef: React.MutableRefObject<MediaStream | null>;
 };
 
 type JoinReply = {
@@ -252,7 +254,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (existing) return existing;
     const stream = localRef.current;
     if (!stream) return null;
-    const pc = new RTCPeerConnection({ iceServers: iceRef.current });
+    // one network path for voice and video (fewer candidates and relay slots, connects faster)
+    const pc = new RTCPeerConnection({ iceServers: iceRef.current, bundlePolicy: "max-bundle" });
     const audio = document.createElement("audio");
     audio.autoplay = true;
     audio.setAttribute("playsinline", "");
@@ -840,7 +843,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [cleanup]);
 
   const api = useMemo<GroupCallApi>(
-    () => ({ state, rooms, startGroupCall, join, decline, leave, toggleMute, toggleCamera, toggleExpanded, toggleScreen, setView, streams, preview, screen: screenStream, devices, pickDevice }),
+    () => ({ state, rooms, startGroupCall, join, decline, leave, toggleMute, toggleCamera, toggleExpanded, toggleScreen, setView, streams, preview, screen: screenStream, devices, pickDevice, micRef: localRef }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state, rooms, streams, preview, screenStream, devices],
@@ -1088,7 +1091,7 @@ const GroupCallCard: React.FC<{
                       >
                         {state.muted ? <MicOff size={19} /> : <Mic size={19} />}
                       </button>
-                      <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="card" />
+                      <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="card" mic={api.micRef} />
                       <button type="button" className="callcard-btn is-decline" onClick={api.leave} aria-label="Leave call">
                         <HangUpIcon />
                       </button>
@@ -1319,7 +1322,7 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
           </button>
         )}
         <span className="vstage-sep" aria-hidden="true" />
-        <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" />
+        <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" mic={api.micRef} />
         <button
           type="button"
           className="vstage-btn"
