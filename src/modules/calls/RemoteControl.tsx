@@ -273,7 +273,15 @@ export const RemoteConsent: React.FC<{
             </p>
             {links && (
               <div className="rcm-actions is-single">
-                <a className="rcm-btn is-primary rc-download" href={links.open}>
+                <a
+                  className="rcm-btn is-primary rc-download"
+                  href={links.open}
+                  onClick={(e) => {
+                    // through the hidden frame: the call page must never navigate away
+                    e.preventDefault();
+                    launchHelper(links.open);
+                  }}
+                >
                   <MousePointer2 size={17} /> Open DBL Remote Help
                 </a>
               </div>
@@ -283,7 +291,14 @@ export const RemoteConsent: React.FC<{
                 <p className="rcm-install-title">Not installed on this PC yet? Install it once:</p>
                 <div className="rcm-cards">
                   {storeLink && (
-                    <a className="rcm-card rc-download" href={storeLink}>
+                    <a
+                      className="rcm-card rc-download"
+                      href={storeLink}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        launchHelper(storeLink);
+                      }}
+                    >
                       <span className="rcm-card-icon is-store">
                         <Store size={20} />
                       </span>
@@ -293,7 +308,9 @@ export const RemoteConsent: React.FC<{
                       </span>
                     </a>
                   )}
-                  <a className="rcm-card rc-download" href={links.setup}>
+                  {/* a new tab: the file downloads and the tab closes; if the link has expired, the message shows
+                      there and the call keeps going (in this tab it replaced the page and dropped the call) */}
+                  <a className="rcm-card rc-download" href={links.setup} target="_blank" rel="noopener noreferrer">
                     <span className="rcm-card-icon">
                       <Download size={20} />
                     </span>
