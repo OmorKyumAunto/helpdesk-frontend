@@ -50,6 +50,13 @@ const RINGBACK: Note[] = [
 ];
 const RINGBACK_EVERY_MS = 3200;
 
+/* "Calling…" (their phone hasn't rung yet): one quiet low bell, so "Ringing…" is clearly different */
+const CALLING: Note[] = [
+  { f: G4, at: 0, len: 1.1, vol: 0.07, timbre: "bell" },
+  { f: C5, at: 0, len: 1.1, vol: 0.04, timbre: "bell" },
+];
+const CALLING_EVERY_MS = 3000;
+
 const END: Note[] = [
   { f: E5, at: 0, len: 0.5, vol: 0.16 },
   { f: C5, at: 0.16, len: 0.8, vol: 0.16 },
@@ -173,6 +180,9 @@ export const playRingtone = () => repeat(RINGTONE, RINGTONE_EVERY_MS);
 
 /** Outgoing call, while it rings on the other side. */
 export const playRingback = () => repeat(RINGBACK, RINGBACK_EVERY_MS);
+
+/** "Calling…": until their phone or browser actually rings (then playRingback). */
+export const playCalling = () => repeat(CALLING, CALLING_EVERY_MS);
 
 /** Someone joined a group call. */
 export const playJoinTone = () => play(JOIN);

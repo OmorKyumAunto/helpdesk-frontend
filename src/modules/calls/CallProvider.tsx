@@ -14,7 +14,7 @@ import { useMicLevel } from "./micLevel";
 import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, useRemoteControl } from "./RemoteControl";
 import { socket } from "../../hooks/socket";
 import ChatAvatar from "../chat/components/ChatAvatar";
-import { playEndTone, playRingback, playRingtone, stopTones } from "./callTones";
+import { playCalling, playEndTone, playRingback, playRingtone, stopTones } from "./callTones";
 import {
   DeviceChoice,
   DeviceKind,
@@ -121,6 +121,7 @@ const IDLE: CallState = {
 const ENDED_TEXT: Record<string, string> = {
   declined: "Call declined",
   no_answer: "No answer",
+  unreachable: "Couldn't reach them. Their phone may be off or offline.",
   missed: "Missed call",
   cancelled: "Missed call",
   hangup: "Call ended",
@@ -437,7 +438,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         callIdRef.current = res.call_id;
         setState((s) => ({ ...s, callId: res.call_id!, peer: res.callee || s.peer, notice: null }));
-        playRingback();
+        playCalling(); // "Calling…" until their device rings ("call:ringing")
       },
     );
   };
@@ -715,6 +716,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setState({ ...IDLE, phase: "incoming", callId: p.call_id, peer: p.caller, conversationId: p.conversation_id, media: p.media === "video" ? "video" : "audio", view: p.media === "video" ? "window" : "pill" });
       playRingtone();
       flashTitle(`📞 ${p.caller.name} is calling…`);
+      socket.emit("call:ringing", { call_id: p.call_id }); // the caller sees "Ringing…"
+    };
+
+    // their phone or browser is ringing now
+    const onRinging = (p: { call_id: string }) => {
+      if (p.call_id !== callIdRef.current || stateRef.current.phase !== "outgoing") return;
+      setState((s) => ({ ...s, notice: "Ringing…" }));
+      playRingback();
     };
 
     const onAccepted = async (p: { call_id: string }) => {
@@ -817,6 +826,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     socket.on("call:incoming", onIncoming);
+    socket.on("call:ringing", onRinging);
     socket.on("call:accepted", onAccepted);
     socket.on("call:signal", onSignal);
     socket.on("call:ended", onEnded);
@@ -827,6 +837,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     socket.on("connect", onConnect);
     return () => {
       socket.off("call:incoming", onIncoming);
+      socket.off("call:ringing", onRinging);
       socket.off("call:accepted", onAccepted);
       socket.off("call:signal", onSignal);
       socket.off("call:ended", onEnded);
