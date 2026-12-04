@@ -733,6 +733,21 @@ body.hdcall-fills-screen .hdchat-heads { display: none !important; }
   background: #ef4444; color: #fff; font: inherit; font-size: 12.5px; font-weight: 600;
 }
 .rc-chip button:hover { background: #dc2626; }
+.rc-chip.is-wait .rc-chip-dot { background: #f59e0b; box-shadow: none; animation: rc-blink 1.2s ease-in-out infinite; }
+@keyframes rc-blink { 50% { opacity: 0.35; } }
+/* Windows asks for permission on the other PC: the frozen share gets a calm waiting card */
+.rc-surface-wait {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 24px; text-align: center; pointer-events: none;
+  background: rgba(10, 14, 22, 0.72); color: #fff; font-family: var(--font-text, inherit);
+}
+.rc-surface-wait b { font-size: 16px; font-weight: 600; }
+.rc-surface-wait small { max-width: 340px; font-size: 13px; line-height: 1.45; color: rgba(255, 255, 255, 0.72); }
+.rc-surface-wait-ring {
+  width: 34px; height: 34px; margin-bottom: 4px; border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.18); border-top-color: #f59e0b; animation: rc-spin 0.9s linear infinite;
+}
+@keyframes rc-spin { to { transform: rotate(360deg); } }
 /* a call that fills the screen hides the corner buttons; the chip stays */
 
 /* ── Remote control dialogs for the person being helped (RemoteConsent): a premium card ── */

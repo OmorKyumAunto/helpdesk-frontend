@@ -22,7 +22,18 @@ type RcInput =
   | { k: "key"; code: string; down: boolean }
   | { k: "release" };
 
-type Status = { call_id: string; state: RcState; controller: { id: number; name: string }; target: { id: number; name: string } };
+type Status = {
+  call_id: string;
+  state: RcState;
+  controller: { id: number; name: string };
+  target: { id: number; name: string };
+  /** DBL Remote Help runs as administrator (installers and admin windows can be used) */
+  admin?: boolean;
+  /** Windows shows its secure desktop on that PC (a "Do you want to allow…" prompt): it must be answered there */
+  secure?: boolean;
+  /** the helper on that PC is out of date (its version): it must be updated before it can connect */
+  update?: string | null;
+};
 export type ScreenInfo = { surface?: string; width?: number; height?: number } | null;
 
 export type RemoteControl = {
@@ -32,6 +43,9 @@ export type RemoteControl = {
   target: string;
   /** the controlled person: the launch token while the helper starts */
   token: string | null;
+  admin: boolean;
+  secure: boolean;
+  update: string | null;
   request: () => void;
   answer: (allow: boolean, screen: ScreenInfo) => Promise<void>;
   stop: () => void;
@@ -72,7 +86,7 @@ const launchHelper = (url: string) => {
   window.setTimeout(() => frame.remove(), 3000);
 };
 
-const IDLE = { state: "idle" as RcState, role: null as Role, controller: "", target: "", token: null as string | null };
+const IDLE = { state: "idle" as RcState, role: null as Role, controller: "", target: "", token: null as string | null, admin: false, secure: false, update: null as string | null };
 
 export function useRemoteControl(callId: string | null, active: boolean): RemoteControl {
   const [s, setS] = useState(IDLE);
@@ -85,11 +99,11 @@ export function useRemoteControl(callId: string | null, active: boolean): Remote
     const mine = (p?: { call_id?: string }) => !!p && !!callRef.current && p.call_id === callRef.current;
     const onRequest = (p: Status) => {
       if (!mine(p)) return;
-      setS({ state: "asking", role: "target", controller: p.controller.name, target: p.target.name, token: null });
+      setS({ ...IDLE, state: "asking", role: "target", controller: p.controller.name, target: p.target.name });
     };
     const onStatus = (p: Status) => {
       if (!mine(p)) return;
-      setS((prev) => ({ ...prev, state: p.state, controller: p.controller.name, target: p.target.name }));
+      setS((prev) => ({ ...prev, state: p.state, controller: p.controller.name, target: p.target.name, admin: !!p.admin, secure: !!p.secure, update: p.update || null }));
       if (p.state === "live" && roleRef.current === "target") localStorage.setItem(READY_KEY, "1");
     };
     const onEnded = (p: Status & { reason: string }) => {
@@ -121,7 +135,7 @@ export function useRemoteControl(callId: string | null, active: boolean): Remote
     if (!callRef.current) return;
     socket.timeout(8000).emit("rc:request", { call_id: callRef.current }, (err: unknown, res?: Status & { ok: boolean; message?: string }) => {
       if (err || !res?.ok) return void message.error(res?.message || "Couldn't ask for remote control.");
-      setS({ state: "asking", role: "controller", controller: res.controller.name, target: res.target.name, token: null });
+      setS({ ...IDLE, state: "asking", role: "controller", controller: res.controller.name, target: res.target.name });
     });
   };
 
@@ -267,11 +281,24 @@ export const RemoteConsent: React.FC<{
                 <span className="rcm-ring" />
               </span>
             </div>
-            <h3 className="rcm-title rc-consent-title">Opening DBL Remote Help…</h3>
-            <p className="rcm-text">
-              If your browser asks, click <strong>Open</strong> and tick <strong>Always allow</strong>, so next time it opens by itself.
-            </p>
-            {links && (
+            {rc.update ? (
+              <>
+                <h3 className="rcm-title rc-consent-title">Update DBL Remote Help</h3>
+                <p className="rcm-text rc-update-text">
+                  The DBL Remote Help on this PC (version {rc.update}) is out of date. Install the new version once: it replaces the old one and
+                  connects by itself.
+                </p>
+              </>
+            ) : (
+              <>
+                <h3 className="rcm-title rc-consent-title">Opening DBL Remote Help…</h3>
+                <p className="rcm-text">
+                  If your browser asks, click <strong>Open</strong> and tick <strong>Always allow</strong>. Then Windows asks to allow DBL Remote Help:
+                  click <strong>Yes</strong>, so {rc.controller} can use installers and admin apps too.
+                </p>
+              </>
+            )}
+            {links && !rc.update && (
               <div className="rcm-actions is-single">
                 <a
                   className="rcm-btn is-primary rc-download"
@@ -286,9 +313,11 @@ export const RemoteConsent: React.FC<{
                 </a>
               </div>
             )}
-            {links && waited && (
+            {links && (waited || rc.update) && (
               <div className="rcm-install rc-install">
-                <p className="rcm-install-title">Not installed on this PC yet? Install it once:</p>
+                <p className="rcm-install-title">
+                  {rc.update ? "Install the update:" : "Not installed on this PC, or it didn't open? Install the latest version:"}
+                </p>
                 <div className="rcm-cards">
                   {storeLink && (
                     <a
@@ -315,7 +344,7 @@ export const RemoteConsent: React.FC<{
                       <Download size={20} />
                     </span>
                     <span className="rcm-card-text">
-                      <b>Download installer</b>
+                      <b>{rc.update ? "Download update" : "Download installer"}</b>
                       <small>Next, Install, Finish · connects by itself</small>
                     </span>
                   </a>
@@ -345,7 +374,11 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
   if (rc.role === "controller") {
     if (rc.state === "asking") (text = `Asking ${rc.target} to allow control…`), (action = "Cancel");
     else if (rc.state === "starting") (text = `${rc.target} is opening DBL Remote Help…`), (action = "Cancel");
-    else if (rc.state === "live") text = `You're controlling ${rc.target}'s PC. Click their screen to use it.`;
+    else if (rc.state === "live" && rc.secure) text = `Windows is asking ${rc.target} for permission. Ask them to click Yes on their PC.`;
+    else if (rc.state === "live")
+      text = rc.admin
+        ? `You're controlling ${rc.target}'s PC. Click their screen to use it.`
+        : `You're controlling ${rc.target}'s PC, without admin rights: installers and admin windows won't respond.`;
   } else if (rc.role === "target" && rc.state === "live") {
     text = `${rc.controller} is controlling your PC`;
   }
@@ -354,7 +387,7 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
       {text && (
         <motion.div
           key="rc-chip"
-          className={`rc-chip${rc.state === "live" ? " is-live" : ""}`}
+          className={`rc-chip${rc.state === "live" ? " is-live" : ""}${rc.state === "live" && rc.secure ? " is-wait" : ""}`}
           role="status"
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -494,7 +527,16 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
         send({ k: "release" }); // nothing stays pressed on the other PC
       }}
     >
-      {!focused && <span className="rc-surface-hint">Click to control {rc.target}'s PC</span>}
+      {rc.secure ? (
+        // Windows' secure desktop: the share shows nothing new and no input gets through until it's answered
+        <div className="rc-surface-wait" role="status">
+          <span className="rc-surface-wait-ring" aria-hidden="true" />
+          <b>Waiting for {rc.target} to click Yes</b>
+          <small>Windows is showing a permission prompt on their PC. Only they can see and answer it.</small>
+        </div>
+      ) : (
+        !focused && <span className="rc-surface-hint">Click to control {rc.target}'s PC</span>
+      )}
     </div>
   );
 };
