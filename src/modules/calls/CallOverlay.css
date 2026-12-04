@@ -411,65 +411,66 @@
 .vstage-local.is-screen { object-fit: contain; background: #04080c; }
 .vstage-local.is-mirror, .gstage-tile video.is-mirror { transform: scaleX(-1); }
 
-/* the controls: a floating glass dock of round buttons, in three groups (talk · camera · screen |
-   settings · full screen | hang up) */
+/* the controls: a dark frosted pill of round, flat buttons (talk · camera · screen · control | devices ·
+   full screen | hang up). No glow: solid red when off, solid blue while sharing or controlling. Hover
+   grows a button in place on a spring and press squeezes it; the mic ring follows your voice (--lvl from
+   micLevel.ts); names show as tooltips. */
 .vstage-controls {
-  position: absolute; left: 50%; bottom: 16px; z-index: 3; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  position: absolute; left: 50%; bottom: 18px; z-index: 3; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)), rgba(14, 20, 26, 0.46);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  backdrop-filter: blur(22px) saturate(180%);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02)), rgba(12, 15, 22, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
-.vstage-sep { flex: none; width: 1px; height: 28px; margin: 0 2px; background: rgba(255, 255, 255, 0.16); }
+.vstage-sep { flex: none; width: 1px; height: 26px; margin: 0 3px; background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.24), transparent); }
 .vstage-btn {
   position: relative;
-  width: 48px; height: 48px; border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  width: 50px; height: 50px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   display: inline-flex; align-items: center; justify-content: center;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.07));
+  background: rgba(255, 255, 255, 0.12);
   color: #fff; cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 12px rgba(0, 0, 0, 0.18);
-  transition: background 0.18s, border-color 0.18s, box-shadow 0.18s, transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s, box-shadow 0.25s, border-color 0.2s;
 }
-.vstage-btn:hover {
-  transform: translateY(-2px);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.12));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px rgba(0, 0, 0, 0.26);
-}
-.vstage-btn:active { transform: scale(0.94); }
-.vstage-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-.vstage-btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+.vstage-btn svg { position: relative; z-index: 1; transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.vstage-btn:hover { transform: scale(1.07); background: rgba(255, 255, 255, 0.2); }
+.vstage-btn:active { transform: scale(0.9); transition-duration: 0.12s; }
+.vstage-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 3px; }
+.vstage-btn:disabled { opacity: 0.4; cursor: default; transform: none; }
 /* a menu open from this button */
-.vstage-btn.is-on { background: rgba(255, 255, 255, 0.32); border-color: rgba(255, 255, 255, 0.3); }
-/* microphone or camera off: soft red, so "off" reads at a glance */
-.vstage-btn.is-off { background: rgba(239, 68, 68, 0.24); border-color: rgba(248, 113, 113, 0.6); color: #fecaca; box-shadow: none; }
-.vstage-btn.is-off:hover { background: rgba(239, 68, 68, 0.34); }
-.vstage-btn.is-sharing {
-  background: linear-gradient(180deg, #3b82f6, #1d4ed8); border-color: rgba(147, 197, 253, 0.5);
-  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-.vstage-btn.is-hangup {
-  width: 68px; border-radius: 999px;
-  background: linear-gradient(180deg, #f87171, #dc2626); border-color: rgba(254, 202, 202, 0.35);
-  box-shadow: 0 8px 22px rgba(220, 38, 38, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-.vstage-btn.is-hangup:hover { background: linear-gradient(180deg, #ef4444, #b91c1c); }
-/* tooltips (data-tip) */
+.vstage-btn.is-on { background: rgba(255, 255, 255, 0.3); border-color: rgba(255, 255, 255, 0.32); }
+/* microphone or camera off: solid red */
+.vstage-btn.is-off { background: #e5484d; border-color: transparent; }
+.vstage-btn.is-off:hover { background: #d93d42; }
+/* sharing your screen, or controlling theirs: solid royal blue */
+.vstage-btn.is-sharing { background: #2563eb; border-color: transparent; }
+.vstage-btn.is-sharing:hover { background: #1d4ed8; }
+/* the microphone: a green rim inside its edge that lights up with your voice (--lvl 0..1). Inside the
+   button, so it never touches the next button and the bar stays balanced on both sides. */
+.vstage-btn.is-mic:not(.is-off) { box-shadow: inset 0 0 0 2px rgb(74 222 128 / calc(var(--lvl, 0) * 3)); }
+.vstage-btn.is-hangup { width: 68px; border-radius: 999px; background: #e5484d; border-color: transparent; }
+.vstage-btn.is-hangup:hover { background: #d93d42; }
+.vstage-btn.is-hangup:hover svg { transform: rotate(-12deg) scale(1.08); }
+/* tooltips (data-tip): a glass pill that springs up */
 .vstage-btn[data-tip]::after {
   content: attr(data-tip);
-  position: absolute; bottom: calc(100% + 12px); left: 50%;
-  transform: translate(-50%, 4px);
-  padding: 5px 10px; border-radius: 9px;
-  background: rgba(8, 12, 16, 0.88); border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #fff; font-size: 12px; font-weight: 500; white-space: nowrap;
+  position: absolute; bottom: calc(100% + 14px); left: 50%;
+  transform: translate(-50%, 6px) scale(0.96);
+  padding: 6px 12px; border-radius: 999px;
+  background: rgba(12, 15, 22, 0.92); border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  color: #fff; font-size: 12px; font-weight: 600; letter-spacing: 0.01em; white-space: nowrap;
   opacity: 0; pointer-events: none;
-  transition: opacity 0.15s, transform 0.15s;
+  transition: opacity 0.18s, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .vstage-btn[data-tip]:hover::after,
-.vstage-btn[data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
+.vstage-btn[data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0) scale(1); }
+@media (prefers-reduced-motion: reduce) {
+  .vstage-btn, .vstage-btn svg, .vstage-btn[data-tip]::after { transition: none; }
+}
 
 /* screen sharing: a glass note above the controls */
 .vstage-chip {
@@ -681,3 +682,133 @@ body.hdcall-fills-screen .dbl-chat-overlay,
 body.hdcall-fills-screen .hdchat-launcher,
 body.hdcall-fills-screen .hdchat-preview,
 body.hdcall-fills-screen .hdchat-heads { display: none !important; }
+
+/* ── Remote control (RemoteControl.tsx) ── */
+/* the controller's surface over the shared screen: their mouse and keyboard go to the other PC */
+.rc-surface { position: absolute; inset: 0; z-index: 1; cursor: default; outline: none; touch-action: none; }
+.rc-surface.is-focused { box-shadow: inset 0 0 0 2px rgba(74, 222, 128, 0.85); }
+.rc-surface-hint {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 8px 14px; border-radius: 999px; pointer-events: none;
+  background: rgba(14, 20, 26, 0.6); border: 1px solid rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  color: #fff; font-size: 13px; font-weight: 500;
+}
+/* what is going on, and Stop */
+.rc-chip {
+  /* centred with margins, not a transform: its slide-in animation uses the transform */
+  position: fixed; top: 78px; left: 0; right: 0; z-index: 2700; margin: 0 auto; width: fit-content;
+  display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px);
+  padding: 7px 7px 7px 14px; border-radius: 999px;
+  background: rgba(20, 22, 31, 0.92); border: 1px solid rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.3);
+  color: #fff; font-family: var(--font-text, inherit); font-size: 13px; font-weight: 500;
+}
+.rc-chip span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rc-chip-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #facc15; }
+.rc-chip.is-live .rc-chip-dot { background: #ef4444; box-shadow: 0 0 8px rgba(239, 68, 68, 0.8); }
+.rc-chip button {
+  flex: none; padding: 5px 13px; border: 0; border-radius: 999px; cursor: pointer;
+  background: #ef4444; color: #fff; font: inherit; font-size: 12.5px; font-weight: 600;
+}
+.rc-chip button:hover { background: #dc2626; }
+/* a call that fills the screen hides the corner buttons; the chip stays */
+
+/* ── Remote control dialogs for the person being helped (RemoteConsent): a premium card ── */
+.rc-consent .ant-modal-content { padding: 0 !important; background: transparent !important; box-shadow: none !important; }
+.rcm {
+  position: relative; overflow: hidden; padding: 30px 28px 22px; border-radius: 28px; text-align: center;
+  background: radial-gradient(120% 70% at 50% -12%, #dbe8ff 0%, rgba(219, 232, 255, 0) 62%), #fff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 40px 100px rgba(15, 23, 42, 0.3), 0 8px 24px rgba(15, 23, 42, 0.08);
+  color: #0f172a; font-family: var(--font-text, "Segoe UI", system-ui, sans-serif);
+}
+.rcm-hero { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 18px; }
+.rcm-av {
+  width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  font-size: 19px; font-weight: 700; letter-spacing: 0.02em; color: #fff;
+  background: linear-gradient(135deg, #60a5fa, #2563eb);
+  box-shadow: 0 12px 26px rgba(37, 99, 235, 0.35), inset 0 0 0 3px rgba(255, 255, 255, 0.55);
+}
+.rcm-av.is-pc { background: linear-gradient(135deg, #f8fafc, #e2e8f0); color: #0f172a; box-shadow: 0 12px 26px rgba(15, 23, 42, 0.12), inset 0 0 0 1px rgba(15, 23, 42, 0.07); }
+.rcm-link { display: inline-flex; align-items: center; gap: 6px; color: #2563eb; }
+.rcm-link i { width: 18px; height: 2px; border-radius: 2px; background: repeating-linear-gradient(90deg, #93c5fd 0 4px, transparent 4px 8px); }
+.rcm-title { margin: 0 0 8px; font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; color: inherit; }
+.rcm-text { margin: 0 auto 16px; max-width: 350px; font-size: 14.5px; line-height: 1.55; color: #475569; }
+.rcm-points {
+  list-style: none; margin: 0 0 14px; padding: 12px 14px; display: grid; gap: 9px; text-align: left;
+  border-radius: 16px; background: #f8fafc; border: 1px solid #eef2f7;
+}
+.rcm-points li { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: #334155; }
+.rcm-points svg { flex: none; color: #2563eb; }
+.rcm-status {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
+  margin: 0 0 18px; padding: 10px 12px; border-radius: 14px; font-size: 13.5px; font-weight: 500;
+  background: #fff7ed; color: #9a3412; border: 1px solid #fed7aa;
+}
+.rcm-status.is-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+.rcm-mini { border: 0; border-radius: 999px; padding: 6px 12px; background: #2563eb; color: #fff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.rcm-mini:hover { background: #1d4ed8; }
+.rcm-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+.rcm-actions.is-single { grid-template-columns: 1fr; }
+.rcm-btn {
+  height: 48px; border-radius: 14px; border: 0; padding: 0 16px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; text-decoration: none;
+  transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.rcm-btn.is-ghost { background: #f1f5f9; color: #0f172a; }
+.rcm-btn.is-ghost:hover { background: #e2e8f0; }
+.rcm-btn.is-primary { background: linear-gradient(180deg, #3b82f6, #1d4ed8); color: #fff; box-shadow: 0 12px 28px rgba(37, 99, 235, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+.rcm-btn.is-primary:hover { color: #fff; box-shadow: 0 16px 32px rgba(37, 99, 235, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+.rcm-btn:disabled { opacity: 0.5; cursor: default; transform: none; box-shadow: none; }
+/* opening: the app tile with a turning ring */
+.rcm-app {
+  position: relative; width: 76px; height: 76px; border-radius: 24px; display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, #60a5fa, #1d4ed8); box-shadow: 0 16px 36px rgba(37, 99, 235, 0.4);
+}
+.rcm-ring { position: absolute; inset: -11px; border-radius: 50%; border: 2.5px solid transparent; border-top-color: #3b82f6; border-right-color: rgba(59, 130, 246, 0.3); animation: rcm-spin 1.1s linear infinite; }
+@keyframes rcm-spin { to { transform: rotate(360deg); } }
+.rcm-install { margin-top: 18px; padding-top: 16px; border-top: 1px solid #eef2f7; text-align: left; }
+.rcm-install-title { margin: 0 0 10px; font-size: 13.5px; font-weight: 600; color: #334155; text-align: center; }
+.rcm-cards { display: grid; gap: 8px; }
+.rcm-card {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px;
+  border: 1px solid #e5e9f0; background: #fff; color: #0f172a; text-decoration: none;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+.rcm-card:hover { color: #0f172a; border-color: #93c5fd; box-shadow: 0 8px 22px rgba(37, 99, 235, 0.12); }
+.rcm-card-icon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; background: #f1f5f9; color: #0f172a; }
+.rcm-card-icon.is-store { background: linear-gradient(135deg, #60a5fa, #2563eb); color: #fff; }
+.rcm-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rcm-card-text b { font-size: 14.5px; font-weight: 600; }
+.rcm-card-text small { font-size: 12.5px; color: #64748b; }
+.rcm-note { margin: 10px 2px 0; font-size: 12px; line-height: 1.5; color: #64748b; }
+.rcm-cancel { margin-top: 14px; padding: 6px 14px; border: 0; border-radius: 999px; background: transparent; color: #64748b; font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.rcm-cancel:hover { background: #f1f5f9; color: #0f172a; }
+@media (prefers-reduced-motion: reduce) { .rcm-ring { animation: none; } }
+
+/* dark glass variant (option to choose from) */
+.rc-theme-dark .rcm {
+  background: radial-gradient(120% 70% at 50% -12%, rgba(59, 130, 246, 0.3) 0%, rgba(59, 130, 246, 0) 62%), rgba(17, 20, 28, 0.94);
+  border-color: rgba(255, 255, 255, 0.08); color: #f8fafc; box-shadow: 0 40px 100px rgba(0, 0, 0, 0.55);
+}
+.rc-theme-dark .rcm-text { color: rgba(226, 232, 240, 0.78); }
+.rc-theme-dark .rcm-points { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.08); }
+.rc-theme-dark .rcm-points li { color: rgba(226, 232, 240, 0.9); }
+.rc-theme-dark .rcm-points svg, .rc-theme-dark .rcm-link { color: #93c5fd; }
+.rc-theme-dark .rcm-av.is-pc { background: rgba(255, 255, 255, 0.1); color: #f8fafc; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
+.rc-theme-dark .rcm-status { background: rgba(249, 115, 22, 0.14); color: #fdba74; border-color: rgba(249, 115, 22, 0.3); }
+.rc-theme-dark .rcm-status.is-ok { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.3); }
+.rc-theme-dark .rcm-btn.is-ghost { background: rgba(255, 255, 255, 0.08); color: #f8fafc; }
+.rc-theme-dark .rcm-btn.is-ghost:hover { background: rgba(255, 255, 255, 0.14); }
+.rc-theme-dark .rcm-install { border-top-color: rgba(255, 255, 255, 0.08); }
+.rc-theme-dark .rcm-install-title { color: rgba(226, 232, 240, 0.9); }
+.rc-theme-dark .rcm-card { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.1); color: #f8fafc; }
+.rc-theme-dark .rcm-card:hover { color: #f8fafc; border-color: rgba(147, 197, 253, 0.6); }
+.rc-theme-dark .rcm-card-icon { background: rgba(255, 255, 255, 0.08); color: #f8fafc; }
+.rc-theme-dark .rcm-card-icon.is-store { background: linear-gradient(135deg, #60a5fa, #2563eb); color: #fff; }
+.rc-theme-dark .rcm-card-text small, .rc-theme-dark .rcm-note { color: rgba(203, 213, 225, 0.7); }
+.rc-theme-dark .rcm-cancel { color: rgba(203, 213, 225, 0.75); }
+.rc-theme-dark .rcm-cancel:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }

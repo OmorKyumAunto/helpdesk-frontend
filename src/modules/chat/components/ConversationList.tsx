@@ -1,5 +1,5 @@
-import React from "react";
-import { Dropdown, Empty, Spin, message as toast } from "antd";
+import React, { useEffect, useRef } from "react";
+import { Dropdown, Empty, message as toast } from "antd";
 import type { MenuProps } from "antd";
 import { MoreHorizontal, Phone, PhoneCall } from "lucide-react";
 import {
@@ -12,6 +12,7 @@ import { ICallMeta, IConversation, IGroupRoom } from "../types/chatTypes";
 import { useAppSelector } from "../../../app/store/store";
 import { inboxTime, previewOf } from "../utils/format";
 import ChatAvatar from "./ChatAvatar";
+import { ChatListSkeleton, RingSpinner } from "./Loading";
 
 type Props = {
   conversations: IConversation[];
@@ -25,14 +26,33 @@ type Props = {
   search: string;
   /** what to say when the current filter has no chats */
   emptyText?: string;
+  /** there are more chats further down: reaching the end of the list asks for them */
+  hasMore?: boolean;
+  onLoadMore?: () => void;
 };
 
-const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, myId, archived, liveRooms, onOpen, onClosed, search, emptyText }) => {
+const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, myId, archived, liveRooms, onOpen, onClosed, search, emptyText, hasMore = false, onLoadMore }) => {
   const [markRead] = useMarkChatReadMutation();
   const [markUnread] = useMarkChatUnreadMutation();
   const [archive] = useArchiveChatMutation();
   const [deleteForMe] = useDeleteChatForMeMutation();
   const typingByConv = useAppSelector((s) => s.chat.typingByConv);
+
+  // the end of the list coming into view loads the next chats (and again, until the list fills it)
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const moreRef = useRef<HTMLLIElement | null>(null);
+  const loadMoreRef = useRef(onLoadMore);
+  loadMoreRef.current = onLoadMore;
+  useEffect(() => {
+    const el = moreRef.current;
+    if (!el || !hasMore || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && loadMoreRef.current?.(), {
+      root: listRef.current,
+      rootMargin: "160px",
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, conversations.length]);
 
   const menuFor = (c: IConversation): MenuProps => {
     const unread = c.unread_count > 0 || c.marked_unread;
@@ -64,13 +84,7 @@ const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, m
     };
   };
 
-  if (loading && !conversations.length) {
-    return (
-      <div className="hdchat-center">
-        <Spin />
-      </div>
-    );
-  }
+  if (loading && !conversations.length) return <ChatListSkeleton />;
 
   if (!conversations.length) {
     return (
@@ -84,7 +98,7 @@ const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, m
   }
 
   return (
-    <ul className="hdchat-list" aria-label={archived ? "Archived chats" : "Chats"}>
+    <ul ref={listRef} className="hdchat-list" aria-label={archived ? "Archived chats" : "Chats"}>
       {conversations.map((c) => {
         const unread = c.unread_count || (c.marked_unread ? 1 : 0);
         const now = Date.now();
@@ -141,6 +155,11 @@ const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, m
           </li>
         );
       })}
+      {hasMore && (
+        <li ref={moreRef} className="hdchat-more">
+          <RingSpinner size={20} label="Loading more chats" />
+        </li>
+      )}
     </ul>
   );
 };

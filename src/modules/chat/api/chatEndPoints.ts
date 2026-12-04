@@ -13,6 +13,10 @@ import {
 /* /api/v1/chat/* — live updates arrive over the socket (see hooks/useChatRealtime.ts),
    which invalidates these tags. */
 const convTag = (id: number) => [{ type: "chat_conversation" as const, id }];
+
+/** How many chats one page of the list holds. */
+export const INBOX_PAGE = 10;
+export type InboxArgs = { limit: number; archived?: boolean; filter?: "unread" | "groups"; search?: string };
 const inboxTags = ["chat_inbox" as const, "chat_unread" as const];
 
 export const chatEndPoint = api.injectEndpoints({
@@ -21,8 +25,13 @@ export const chatEndPoint = api.injectEndpoints({
       query: () => ({ url: "/chat/me" }),
     }),
 
-    getChatInbox: build.query<HTTPResponse<IConversation[]>, { archived?: boolean } | void>({
-      query: (arg) => ({ url: "/chat/conversations", params: arg?.archived ? { archived: 1 } : undefined }),
+    // The chat list: the first `limit` chats (10, and 10 more as the list is scrolled), filtered and
+    // searched on the server; has_more tells whether there are more. A live update refetches only these.
+    getChatInbox: build.query<HTTPResponse<IConversation[]> & { has_more?: boolean }, InboxArgs>({
+      query: ({ archived, limit, filter, search }) => ({
+        url: "/chat/conversations",
+        params: { limit, ...(archived ? { archived: 1 } : {}), ...(filter ? { filter } : {}), ...(search ? { search } : {}) },
+      }),
       providesTags: ["chat_inbox"],
     }),
 

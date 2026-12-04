@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, Input, Modal, Spin, Tooltip, message as toast } from "antd";
+import { Button, Input, Modal, Tooltip, message as toast } from "antd";
 import { ArrowDown, ArrowLeft, Info, Phone, PhoneCall, Send, Video } from "lucide-react";
 import { socket } from "../../../hooks/socket";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
@@ -21,6 +21,7 @@ import { dayLabel, lastSeenText, newClientId, startsGroup } from "../utils/forma
 import { useCall } from "../../calls/CallProvider";
 import { inGroupCall, useGroupCall } from "../../calls/GroupCallProvider";
 import ChatAvatar from "./ChatAvatar";
+import { MessagesSkeleton, RingSpinner } from "./Loading";
 import MessageBubble, { Tick } from "./MessageBubble";
 import ChatInfoPanel from "./ChatInfoPanel";
 import { useNow, usePresence } from "../hooks/usePresence";
@@ -42,7 +43,8 @@ type Props = {
 };
 
 const EMPTY: IChatMessage[] = [];
-const PAGE = 30;
+// a chat opens with its latest 15 messages; scrolling up loads 15 older ones at a time
+const PAGE = 15;
 
 const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMessagePerson, overlayRoot, preview, windowControls, hidden = false }) => {
   const dispatch = useAppDispatch();
@@ -203,6 +205,15 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
     if (stick.current) setShowJump(false);
     if (el.scrollTop < 120) void loadOlder();
   };
+
+  // a page that doesn't fill the window can't be scrolled up: load older ones until it does (or none are left)
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || loadingFirst || loadingOlder || !hasMore || !messages.length) return;
+    if (el.scrollHeight <= el.clientHeight + 40) void loadOlder();
+    // loadOlder reads the latest messages through a ref
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, hasMore, loadingFirst, loadingOlder]);
 
   /* ── typing (expire stale indicators) ── */
   const typingNames = useMemo(() => {
@@ -398,8 +409,8 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
       <div className="hdchat-scroll" ref={scrollRef} onScroll={onScroll}>
         <div className="hdchat-messages">
           {loadingOlder && (
-            <div className="hdchat-center is-small">
-              <Spin size="small" />
+            <div className="hdchat-loading-more">
+              <RingSpinner size={20} label="Loading older messages" />
             </div>
           )}
           {!hasMore && messages.length > 0 && !firstLoad && (
@@ -408,9 +419,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
             </div>
           )}
           {firstLoad ? (
-            <div className="hdchat-center">
-              <Spin />
-            </div>
+            <MessagesSkeleton />
           ) : messages.length === 0 ? (
             <div className="hdchat-empty-thread">
               <ChatAvatar name={conv?.title} group={isGroup} size={64} />

@@ -651,48 +651,41 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
   .hdchat-winctl.is-head .is-close { display: none; }
   .hdchat-winctl.is-side { display: flex; gap: 0; }
   .hdchat-winctl.is-side .is-max { display: none; }
-  .hdchat-winctl.is-side .hdchat-winbtn { width: 38px; height: 38px; margin-left: 6px; background: #fff; color: var(--hd-ink); }
+  .hdchat-winctl.is-side .hdchat-winbtn { width: 40px; height: 40px; margin-left: 4px; background: #f2f4f3; color: var(--hd-ink); }
+  .hdchat-winctl.is-side .hdchat-winbtn:hover { background: #e7ebe9; }
   .hdchat-main, .hdchat-side-card { border-radius: 0; box-shadow: none; }
 
-  /* chat list: the dark header carries the title, actions and search */
+  /* chat list: a light header with the title, actions and search, kept clear of the phone's status
+     bar and notch (the safe-area inset is 0 where there is none) */
   .hdchat-side-card { display: contents; }
-  .hdchat-side-title {
-    order: 0; padding: 18px 14px 76px 22px;
-    background: var(--hd-dark-head); color: #fff;
-    border-radius: 0 0 28px 28px;
-  }
-  .hdchat-side-title h1 { color: #fff; font-size: 22px; }
-  .hdchat-side-title .hdchat-round { background: #fff; color: var(--hd-ink); margin-left: 6px; width: 38px; height: 38px; }
-  .hdchat-side-title .hdchat-round:hover:not(:disabled) { background: #e9ecea; color: var(--hd-ink); }
-  .hdchat-side-title .hdchat-new { background: #fff; color: var(--hd-ink); box-shadow: none; }
-  .hdchat-side-title .hdchat-new:hover { background: #e9ecea; }
-  .hdchat-search {
-    order: 1; margin: -62px 16px 16px; height: 46px; border-radius: 999px;
-    background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.6); box-shadow: none;
-    position: relative; z-index: 2;
-  }
-  .hdchat-search input { color: #fff; font-size: 15px; }
-  .hdchat-search input::placeholder { color: rgba(255, 255, 255, 0.55); }
-  .hdchat-filters { order: 2; padding: 0 16px 8px; }
+  .hdchat-side-title { order: 0; padding: calc(16px + env(safe-area-inset-top, 0px)) 12px 4px 20px; background: #fff; }
+  .hdchat-side-title h1 { font-size: 26px; font-weight: 600; }
+  .hdchat-side-title .hdchat-round { margin-left: 4px; width: 40px; height: 40px; background: #f2f4f3; color: var(--hd-ink); }
+  .hdchat-side-title .hdchat-round:hover:not(:disabled) { background: #e7ebe9; color: var(--hd-ink); }
+  .hdchat-side-title .hdchat-new { height: 40px; box-shadow: none; }
+  .hdchat-search { order: 1; margin: 8px 16px 2px; height: 46px; border-radius: 999px; background: #f2f4f3; box-shadow: none; }
+  .hdchat-search:focus-within { border-color: #d5dcd8; background: #fff; }
+  .hdchat-search input { font-size: 15px; }
+  .hdchat-filters { order: 2; padding: 10px 16px 6px; }
   .hdchat-offline { order: 3; }
   .hdchat-list, .hdchat-list-empty, .hdchat-side .hdchat-center { order: 4; }
   .hdchat-item { padding: 11px 12px; }
   .hdchat-item-menu { opacity: 1; }
 
-  /* open chat */
+  /* open chat: a light header with a hairline under it, also clear of the status bar */
   .hdchat-conv-head {
-    min-height: 0; padding: 14px 12px 18px;
-    background: var(--hd-dark-head); color: #fff;
-    border-radius: 0 0 28px 28px;
+    min-height: 0; gap: 6px; padding: calc(10px + env(safe-area-inset-top, 0px)) 10px 10px 6px;
+    border-bottom: 1px solid var(--hd-line);
   }
   .hdchat-back { display: inline-flex; }
-  .hdchat-conv-head .hdchat-round { background: #fff; color: var(--hd-ink); }
-  .hdchat-conv-head .hdchat-round:hover:not(:disabled) { background: #e9ecea; color: var(--hd-ink); }
-  .hdchat-conv-head .hdchat-round:disabled { background: rgba(255, 255, 255, 0.4); }
-  .hdchat-conv-head .hdchat-soft.is-on { background: #fff; color: var(--hd-ink); box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.3); }
+  .hdchat-conv-who { gap: 10px; padding: 4px; }
   .hdchat-conv-who:hover { background: transparent; }
-  .hdchat-conv-title { color: #fff; font-size: 18px; }
-  .hdchat-conv-sub, .hdchat-conv-sub.is-online { color: rgba(255, 255, 255, 0.72); }
+  .hdchat-conv-title { font-size: 17px; font-weight: 600; }
+  /* room for the name: slimmer call buttons, and no separate details button (tapping the name opens
+     the details too) */
+  .hdchat-conv-actions { gap: 6px; }
+  .hdchat-conv-actions .hdchat-round { width: 40px; height: 40px; }
+  .hdchat-conv-actions .hdchat-soft[aria-label="Chat details"] { display: none; }
   .hdchat-scroll { background: #fff; margin: 0; border-radius: 0; }
   .hdchat-messages { padding: 14px 14px 10px; }
   .hdchat-row.is-theirs { padding-left: 36px; }
@@ -716,3 +709,42 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
   .hdchat * { transition: none !important; animation: none !important; }
 }
+
+/* the end of the chat list while more chats load */
+.hdchat-list > li.hdchat-more { display: flex; justify-content: center; padding: 10px 0 14px; min-height: 24px; list-style: none; }
+
+/* ── Loading states (components/Loading.tsx) ── */
+/* a slim royal-blue ring */
+.hd-ring {
+  display: inline-block; flex: none; border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(37, 99, 235, 0) 0deg, rgba(37, 99, 235, 0.15) 90deg, #2563eb 330deg, #2563eb 360deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: hd-spin 0.75s linear infinite;
+}
+@keyframes hd-spin { to { transform: rotate(360deg); } }
+/* shimmering placeholders */
+.hd-skel {
+  display: block; border-radius: 999px;
+  background: linear-gradient(90deg, #eef1f0 0%, #f7f9f8 40%, #eef1f0 80%);
+  background-size: 300% 100%;
+  animation: hd-shimmer 1.3s ease-in-out infinite;
+}
+@keyframes hd-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+.hd-skeleton-list { pointer-events: none; }
+.hd-skel-row { display: flex; align-items: center; gap: 12px; padding: 12px 12px; }
+.hd-skel-avatar { width: 46px; height: 46px; border-radius: 50%; flex: none; }
+.hd-skel-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+.hd-skel-line { height: 12px; }
+.hd-skel-line.is-short { height: 10px; opacity: 0.8; }
+.hd-skel-thread { display: flex; flex-direction: column; gap: 12px; padding: 18px 4px 8px; }
+.hd-skel-msg { display: flex; align-items: flex-end; gap: 8px; }
+.hd-skel-msg.is-mine { justify-content: flex-end; }
+.hd-skel-dot { width: 28px; height: 28px; border-radius: 50%; flex: none; }
+.hd-skel-bubble { border-radius: 18px; }
+.hd-skel-msg.is-mine .hd-skel-bubble { background: linear-gradient(90deg, #e4e8ee 0%, #eff2f6 40%, #e4e8ee 80%); background-size: 300% 100%; }
+/* "loading more": the ring, centred */
+.hdchat-loading-more { display: flex; justify-content: center; padding: 10px 0; }
+/* on the chat's mint background: their bubbles shimmer white like real ones, mine a soft grey */
+.hd-skel-thread .hd-skel { background: linear-gradient(90deg, #ffffff 0%, #f1f6f3 40%, #ffffff 80%); background-size: 300% 100%; }
+.hd-skel-thread .hd-skel-msg.is-mine .hd-skel-bubble { background: linear-gradient(90deg, #dde4e0 0%, #e9eeeb 40%, #dde4e0 80%); background-size: 300% 100%; }

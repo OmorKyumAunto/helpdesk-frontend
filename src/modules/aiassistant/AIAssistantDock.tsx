@@ -45,6 +45,16 @@ export default function AIAssistantDock() {
   const hideDock = xs || hideByRoute;
 
   const [hovered, setHovered] = useState(false);
+  // which of the dock's tooltips is showing: the chat pills above step up meanwhile (chatPanel.css)
+  const [tips, setTips] = useState<{ ticket?: boolean; agent?: boolean }>({});
+  const tipShown = hovered && !!(tips.ticket || tips.agent);
+  useEffect(() => {
+    document.body.classList.toggle("dbl-dock-tip", tipShown);
+    return () => document.body.classList.remove("dbl-dock-tip");
+  }, [tipShown]);
+  useEffect(() => {
+    if (!hovered) setTips({}); // the buttons (and their tooltips) go away with the hover
+  }, [hovered]);
   const [unread, setUnread] = useState(true);
   const [openBox, setOpenBox] = useState<BoxType>(null);
   const [minimized, setMinimized] = useState(false);
@@ -302,7 +312,7 @@ export default function AIAssistantDock() {
               {hovered && (
                 <div className="dbl-actions">
                   {canUseTicketAI && (
-                    <Tooltip title="Raise Ticket with AI" placement="top">
+                    <Tooltip title="Raise Ticket with AI" placement="top" onOpenChange={(open) => setTips((t) => ({ ...t, ticket: open }))}>
                       <button
                         className="dbl-action-btn"
                         type="button"
@@ -318,7 +328,7 @@ export default function AIAssistantDock() {
                     </Tooltip>
                   )}
 
-                  <Tooltip title="AI Agent" placement="top">
+                  <Tooltip title="AI Agent" placement="top" onOpenChange={(open) => setTips((t) => ({ ...t, agent: open }))}>
                     <button
                       className="dbl-action-btn"
                       type="button"

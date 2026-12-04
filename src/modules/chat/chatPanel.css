@@ -137,14 +137,14 @@ body.hdchat-panel-max .hdchat-preview { display: none !important; }
 .hdchat-heads {
   position: fixed;
   right: 18px;
-  bottom: 110px;
+  bottom: calc(110px + var(--dock-tip-lift, 0px));
   z-index: 2560;
   width: max(300px, calc(70px + var(--ai-dock-space, 0px)));
   display: flex;
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
-  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1), bottom 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .hdchat-head { position: relative; pointer-events: auto; }
 .hdchat-head-btn {
@@ -212,7 +212,9 @@ body.hdchat-panel-max .hdchat-preview { display: none !important; }
 }
 .hdchat-head-close:hover { background: rgba(15, 23, 42, 0.06); color: #d64545; }
 /* a message preview sits above the heads */
-.hdchat-preview { bottom: calc(110px + var(--hdchat-heads, 0) * 66px); }
+.hdchat-preview { bottom: calc(110px + var(--hdchat-heads, 0) * 66px + var(--dock-tip-lift, 0px)); transition: bottom 0.26s cubic-bezier(0.22, 1, 0.36, 1); }
+/* the AI Assistant shows a tooltip above its buttons (AIAssistantDock): the chat pills step up out of its way */
+body.dbl-dock-tip { --dock-tip-lift: 44px; }
 
 /* Small or short screens (a phone, a small browser window, a high display scale): the messenger
    takes the whole window, and the button and the AI Assistant step aside while it's open
@@ -238,10 +240,35 @@ body.hdchat-panel-max .hdchat-preview { display: none !important; }
 @media (max-width: 640px) {
   .hdchat-launcher { right: calc(16px + var(--ai-dock-space, 0px)); bottom: 18px; width: 58px; height: 58px; }
   .hdchat-launcher-icon { width: 42px; height: 42px; }
-  .hdchat-preview { right: 16px; bottom: calc(84px + var(--hdchat-heads, 0) * 66px); max-width: calc(100vw - 32px); }
-  .hdchat-heads { right: 16px; bottom: 84px; width: calc(100vw - 32px); }
+  .hdchat-preview { right: 16px; bottom: calc(84px + var(--hdchat-heads, 0) * 66px + var(--dock-tip-lift, 0px)); max-width: calc(100vw - 32px); }
+  .hdchat-heads { right: 16px; bottom: calc(84px + var(--dock-tip-lift, 0px)); width: calc(100vw - 32px); }
 }
 
 @media print {
   .hdchat-launcher, .hdchat-panel, .hdchat-preview, .hdchat-heads { display: none !important; }
 }
+
+/* ── Chat pill look: a crisp royal-blue gradient edge, a ringed avatar, no glow. New message: a faint
+   blue pill with a solid blue edge, and the unread count gives a gentle pop. Hover grows it in place. ── */
+.hdchat-head-btn {
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.96)) padding-box,
+    linear-gradient(120deg, rgba(37, 99, 235, 0.55), rgba(147, 197, 253, 0.45) 50%, rgba(37, 99, 235, 0.18)) border-box;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14);
+}
+.hdchat-head-btn:hover { transform: scale(1.015); box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18); }
+.hdchat-head-btn .cv-avatar { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgba(37, 99, 235, 0.45); }
+.hdchat-head-text strong { font-size: 14px; color: #0f172a; letter-spacing: -0.005em; }
+.hdchat-head-text span { color: #64748b; }
+.hdchat-head.has-new .hdchat-head-btn {
+  background:
+    linear-gradient(#f4f8ff, #f4f8ff) padding-box,
+    linear-gradient(120deg, #2563eb, #3b82f6 55%, #60a5fa) border-box;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14);
+}
+.hdchat-head.has-new .cv-avatar { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #2563eb; }
+.hdchat-head-text span.is-new { color: #1d4ed8; }
+.hdchat-head-badge { box-shadow: 0 0 0 2px #fff; animation: hd-badge-pop 2.4s ease-in-out infinite; }
+@keyframes hd-badge-pop { 0%, 72%, 100% { transform: scale(1); } 82% { transform: scale(1.18); } 90% { transform: scale(0.96); } }
+@media (prefers-reduced-motion: reduce) { .hdchat-head-badge { animation: none; } }

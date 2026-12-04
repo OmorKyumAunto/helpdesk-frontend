@@ -9,6 +9,8 @@ import { setLogout } from "../features/userSlice";
 import { RootState } from "../store/store";
 
 const baseURL = "https://helpdesk.dbl-group.com:3003/api/v1";
+/** The API base (remote-control helper links point at it). */
+export const apiBaseUrl = baseURL;
 
 export const socket_url = "https://helpdesk.dbl-group.com:3003";
 export const imageURLNew = "https://helpdesk.dbl-group.com:3003";

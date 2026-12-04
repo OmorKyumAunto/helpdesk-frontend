@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { message } from "antd";
+import { callNote, clearCallNote } from "./callNote";
 import { Maximize2, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, Video, VideoOff } from "lucide-react";
 import HangUpIcon from "./HangUpIcon";
 import DeviceMenu from "./DeviceMenu";
@@ -9,6 +10,8 @@ import DraggableStage from "./DraggableStage";
 import CardViewButtons from "./CardViewButtons";
 import { CallView, useAutoWindow } from "./useCallView";
 import { usePillDrag } from "./usePillDrag";
+import { useMicLevel } from "./micLevel";
+import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, useRemoteControl } from "./RemoteControl";
 import { socket } from "../../hooks/socket";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { playEndTone, playRingback, playRingtone, stopTones } from "./callTones";
@@ -24,8 +27,12 @@ import {
   getCamera,
   getIceServers,
   getMicrophone,
+  getMicrophoneOrSilence,
   getScreen,
+  isSilentMicrophone,
   micDeviceOf,
+  micProblemText,
+  noSpeaker,
   playThrough,
   preferVoiceCodecs,
   preferredDevices,
@@ -400,19 +407,15 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (endTimer.current) window.clearTimeout(endTimer.current);
     setState({ ...IDLE, phase: "outgoing", media, view: media === "video" ? "window" : "pill", peer: { id: 0, name: peerName }, conversationId, notice: "Starting…" });
     const attempt = attemptRef.current;
-    let stream: MediaStream;
-    try {
-      stream = await withPermissionHint(getMicrophone, media === "video");
-    } catch {
-      if (attempt === attemptRef.current) cleanup("Microphone blocked. Allow it in the browser to call.", false);
-      return;
-    }
+    // no microphone (or a blocked one) doesn't stop the call: they listen until a microphone works
+    const { stream, problem } = await getMicrophoneOrSilence(() => withPermissionHint(getMicrophone, media === "video"));
     if (attempt !== attemptRef.current) {
       releaseMicrophone(stream); // cancelled while the browser asked for the microphone
       return;
     }
     localRef.current = stream;
     setDevices((d) => ({ ...d, audioinput: micDeviceOf(stream) || d.audioinput }));
+    noticeMicAndSpeaker(stream, problem);
     if (media === "video" && (await startCamera())) setState((s) => ({ ...s, camera: true }));
     if (attempt !== attemptRef.current) return stopCamera();
     setState((s) => ({ ...s, notice: "Starting…" }));
@@ -443,15 +446,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     stopTitle();
     setState((prev) => ({ ...prev, phase: "connecting", notice: null }));
     const attempt = attemptRef.current;
-    let stream: MediaStream;
-    try {
-      stream = await withPermissionHint(getMicrophone, s.media === "video");
-    } catch {
-      if (attempt !== attemptRef.current) return;
-      socket.emit("call:decline", { call_id: s.callId });
-      cleanup("Microphone blocked. Allow it in the browser to answer.", false);
-      return;
-    }
+    // no microphone (or a blocked one) doesn't stop them answering: they listen until a microphone works
+    const { stream, problem } = await getMicrophoneOrSilence(() => withPermissionHint(getMicrophone, s.media === "video"));
+    if (attempt === attemptRef.current) noticeMicAndSpeaker(stream, problem);
     try {
       if (s.media === "video" && (await startCamera())) setState((prev) => ({ ...prev, camera: true }));
       setState((prev) => ({ ...prev, notice: null }));
@@ -491,9 +488,45 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     cleanup(s.phase === "active" ? `Call ended · ${fmtClock(Date.now() - (s.startedAt || Date.now()))}` : "Call cancelled");
   };
 
+  /** Listening without a microphone: the mic shows muted and a note says why. No speaker: a note too. */
+  const noticeMicAndSpeaker = (stream: MediaStream, problem: string | null) => {
+    if (problem && isSilentMicrophone(stream)) {
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = false;
+      });
+      setState((st) => ({ ...st, muted: true }));
+      callNote("Microphone", problem);
+    }
+    void noSpeaker().then((none) => none && callNote("Speaker", "No speaker found. Plug in a speaker or headset to hear the call."));
+  };
+
+  /** No working microphone yet: try it again and swap it in (no reconnecting), then unmute. */
+  const retryMicrophone = async () => {
+    const old = localRef.current;
+    if (!old) return;
+    try {
+      const next = await getMicrophone();
+      if (localRef.current !== old) {
+        releaseMicrophone(next); // the call ended meanwhile
+        return;
+      }
+      const track = next.getAudioTracks()[0];
+      const sender = pcRef.current ? audioSender(pcRef.current) : null;
+      if (sender && track) await sender.replaceTrack(track);
+      localRef.current = next;
+      releaseMicrophone(old);
+      setDevices((d) => ({ ...d, audioinput: micDeviceOf(next) || d.audioinput }));
+      setState((st) => ({ ...st, muted: false }));
+      clearCallNote("Microphone");
+    } catch (e) {
+      callNote("Microphone", micProblemText(e));
+    }
+  };
+
   const toggleMute = () => {
     const stream = localRef.current;
     if (!stream) return;
+    if (isSilentMicrophone(stream) && stateRef.current.muted) return void retryMicrophone();
     const muted = !stateRef.current.muted;
     stream.getAudioTracks().forEach((t) => {
       t.enabled = !muted;
@@ -540,13 +573,28 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   /** Shares a screen, window or tab (the browser asks which), or stops sharing. */
-  const toggleScreen = async () => {
-    if (screenRef.current) return stopScreen();
-    if (stateRef.current.phase !== "active" || !canShareScreen()) return;
+  const toggleScreen = () => (screenRef.current ? stopScreen() : shareScreen(false));
+
+  /** Shares the entire screen (what remote control needs), replacing a shared window or tab. */
+  const shareEntireScreen = async () => {
+    if (screenRef.current) await stopScreen();
+    await shareScreen(true);
+  };
+
+  /** What I'm sharing: the entire screen ("monitor"), a window or a tab, and its size. */
+  const screenInfo = (): ScreenInfo => {
+    const track = screenRef.current;
+    if (!track) return null;
+    const st = track.getSettings() as MediaTrackSettings & { displaySurface?: string };
+    return { surface: st.displaySurface, width: st.width, height: st.height };
+  };
+
+  const shareScreen = async (preferEntireScreen: boolean) => {
+    if (stateRef.current.phase !== "active" || !canShareScreen() || screenRef.current) return;
     const attempt = attemptRef.current;
     let track: MediaStreamTrack;
     try {
-      track = await getScreen();
+      track = await getScreen(preferEntireScreen);
     } catch (e) {
       const text = screenShareError(e);
       if (text) message.error(text);
@@ -576,6 +624,17 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const keepChosenView = useAutoWindow(live, state.camera || state.remoteCamera, state.view, state.media === "audio", (view) =>
     setState((s) => ({ ...s, view })),
   );
+  const rc = useRemoteControl(state.callId, state.phase === "active");
+  // controlling someone's PC: the call window opens full screen for precise pointing
+  useEffect(() => {
+    if (rc.role === "controller" && rc.state === "live") setState((s) => ({ ...s, view: "window", expanded: true }));
+  }, [rc.role, rc.state]);
+  // the controlled person stopped sharing their screen: control stops too
+  useEffect(() => {
+    if (rc.role === "target" && (rc.state === "starting" || rc.state === "live") && !state.screen) rc.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.screen, rc.role, rc.state]);
+
   const setView = (view: CallView) => {
     keepChosenView();
     setState((s) => ({ ...s, view, expanded: view === "window" ? s.expanded : false }));
@@ -807,12 +866,14 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       <audio ref={remoteAudio} autoPlay playsInline />
       {createPortal(
         view === "window" ? (
-          <VideoStage api={api} remote={remoteStream} preview={previewStream} screen={screenStream} levelRef={levelRef} />
+          <VideoStage api={api} remote={remoteStream} preview={previewStream} screen={screenStream} levelRef={levelRef} rc={rc} mic={localRef} />
         ) : (
           <CallCard api={api} levelRef={levelRef} mini={view === "mini"} pos={pillPos} />
         ),
         document.body,
       )}
+      <RemoteConsent rc={rc} screen={screenInfo} sharing={state.screen} shareEntireScreen={() => void shareEntireScreen()} />
+      <RemoteChip rc={rc} />
     </CallContext.Provider>
   );
 };
@@ -1028,8 +1089,12 @@ const VideoStage: React.FC<{
   preview: MediaStream | null;
   screen: MediaStream | null;
   levelRef: React.MutableRefObject<number>;
-}> = ({ api, remote, preview, screen, levelRef }) => {
+  rc: RemoteControl;
+  mic: React.MutableRefObject<MediaStream | null>;
+}> = ({ api, remote, preview, screen, levelRef, rc, mic }) => {
   const { state } = api;
+  const micBtn = useRef<HTMLButtonElement | null>(null);
+  useMicLevel(mic, micBtn);
   const [now, setNow] = useState(Date.now());
   const ringRef = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
@@ -1074,6 +1139,7 @@ const VideoStage: React.FC<{
           {state.phase === "active" && !state.remoteCamera && state.media === "video" && <span>Camera off</span>}
         </div>
       )}
+      {theirScreen && <RemoteSurface rc={rc} />}
       <div className="vstage-win">
         <button type="button" className="vstage-winbtn" onClick={() => api.setView("pill")} aria-label="Minimize call" title="Minimize">
           <Minus size={18} />
@@ -1106,7 +1172,8 @@ const VideoStage: React.FC<{
       <div className="vstage-controls">
         <button
           type="button"
-          className={`vstage-btn${state.muted ? " is-off" : ""}`}
+          ref={micBtn}
+          className={`vstage-btn is-mic${state.muted ? " is-off" : ""}`}
           onClick={api.toggleMute}
           aria-label={state.muted ? "Unmute" : "Mute"}
           aria-pressed={state.muted}
@@ -1137,6 +1204,7 @@ const VideoStage: React.FC<{
             {state.screen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
           </button>
         )}
+        <RequestControlButton rc={rc} available={!!theirScreen} />
         <span className="vstage-sep" aria-hidden="true" />
         <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" />
         <button

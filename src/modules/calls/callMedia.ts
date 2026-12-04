@@ -200,6 +200,63 @@ export const getMicrophone = async (deviceId: string = preferredDevice("audioinp
   return out;
 };
 
+/* ── Calls without a microphone ──
+   Someone with no microphone (or one the browser blocks, or another app holds) can still take a call:
+   they listen, and send silence until a microphone works. The silent track keeps the call's audio
+   channel, so a real microphone can replace it later without reconnecting. */
+const silentStreams = new WeakSet<MediaStream>();
+
+/** A microphone stand-in that sends silence. Stop it with releaseMicrophone. */
+export const silentMicrophone = (): MediaStream => {
+  const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const ac = new AC();
+  const tone = ac.createOscillator();
+  const mute = ac.createGain();
+  mute.gain.value = 0;
+  const out = ac.createMediaStreamDestination();
+  tone.connect(mute).connect(out);
+  tone.start();
+  silentStreams.add(out.stream);
+  releases.set(out.stream, () => {
+    tone.stop();
+    ac.close().catch(() => {});
+  });
+  return out.stream;
+};
+
+/** The call is using the silent stand-in (no working microphone). */
+export const isSilentMicrophone = (stream: MediaStream | null | undefined) => !!stream && silentStreams.has(stream);
+
+/** Why the microphone couldn't be used, said for someone in a call (they can still listen). */
+export const micProblemText = (e: unknown) => {
+  const name = (e as { name?: string })?.name;
+  if (name === "NotFoundError" || name === "OverconstrainedError") return "No microphone found. You can listen; plug one in and click the mic to talk.";
+  if (name === "NotAllowedError" || name === "SecurityError")
+    return "The browser blocked your microphone. You can listen; allow it (the icon next to the address) and click the mic to talk.";
+  if (name === "NotReadableError") return "Another app is using your microphone. You can listen; close it and click the mic to talk.";
+  return "Your microphone isn't working. You can listen; click the mic to try again.";
+};
+
+/** The microphone if it works, otherwise the silent stand-in and the reason (the call goes on either way). */
+export const getMicrophoneOrSilence = async (task: () => Promise<MediaStream>): Promise<{ stream: MediaStream; problem: string | null }> => {
+  try {
+    return { stream: await task(), problem: null };
+  } catch (e) {
+    return { stream: silentMicrophone(), problem: micProblemText(e) };
+  }
+};
+
+/** No speaker or headset to hear the call (only where the browser lists them: Chrome and Edge). */
+export const noSpeaker = async () => {
+  try {
+    if (!("setSinkId" in HTMLMediaElement.prototype) || !navigator.mediaDevices?.enumerateDevices) return false;
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return !devices.some((d) => d.kind === "audiooutput");
+  } catch {
+    return false;
+  }
+};
+
 /** A slightly deeper playout buffer for incoming voice: absorbs Wi-Fi hiccups so words don't break
     up or turn robotic (adds about 50 ms of delay, not noticeable in conversation). */
 export const steadyPlayout = (receiver: RTCRtpReceiver) => {
@@ -416,9 +473,10 @@ export const canShareScreen = () => typeof navigator !== "undefined" && !!naviga
 
 /** Asks which screen, window or tab to share (the browser's own picker is the permission), and
     returns its video track, tuned to keep text sharp. The messenger's own tab is left out of the list. */
-export const getScreen = async () => {
+export const getScreen = async (preferEntireScreen = false) => {
   const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: { frameRate: { ideal: 15, max: 30 }, width: { max: 1920 }, height: { max: 1080 } },
+    // preferEntireScreen opens the picker on "Entire screen" (remote control needs the whole screen)
+    video: { frameRate: { ideal: 15, max: 30 }, width: { max: 1920 }, height: { max: 1080 }, ...(preferEntireScreen ? { displaySurface: "monitor" } : {}) },
     audio: false,
     selfBrowserSurface: "exclude",
     surfaceSwitching: "include",

@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tooltip, message as toast } from "antd";
 import { MessageCirclePlus, MessagesSquare, Search, Users, WifiOff } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { IConversation } from "../types/chatTypes";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
 import {
+  INBOX_PAGE,
+  InboxArgs,
   useGetChatConversationQuery,
   useGetChatInboxQuery,
   useGetChatMeQuery,
@@ -65,7 +67,34 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState<"direct" | "group" | null>(null);
   const [root, setRoot] = useState<HTMLDivElement | null>(null); // the chat details card is centred over this
-  const { data: inboxRes, isFetching } = useGetChatInboxQuery(archived ? { archived: true } : undefined);
+
+  // The chat list: 10 chats, and 10 more each time it's scrolled to the end. Search and the Unread /
+  // Groups / Archived filters run on the server, so they find older chats that aren't loaded yet.
+  const [query, setQuery] = useState(""); // the search, once typing pauses
+  useEffect(() => {
+    const t = window.setTimeout(() => setQuery(search.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
+  const [limit, setLimit] = useState(INBOX_PAGE);
+  const listKey = `${filter}|${query}`;
+  useEffect(() => setLimit(INBOX_PAGE), [listKey]);
+  const inboxArgs = useMemo<InboxArgs>(() => {
+    const a: InboxArgs = { limit };
+    if (archived) a.archived = true;
+    if (filter === "unread" || filter === "groups") a.filter = filter;
+    if (query) a.search = query;
+    return a;
+  }, [limit, archived, filter, query]);
+  const { currentData: inboxNow, isFetching } = useGetChatInboxQuery(inboxArgs);
+  // while 10 more load, the chats already shown stay on screen (but not another filter's or search's)
+  const shown = useRef<{ key: string; list: IConversation[]; more: boolean } | null>(null);
+  if (inboxNow) shown.current = { key: listKey, list: inboxNow.data || [], more: !!inboxNow.has_more };
+  const view = shown.current?.key === listKey ? shown.current : null;
+  const inboxList = useMemo(() => view?.list || [], [view?.list]);
+  const hasMore = !!view?.more;
+  const loadMore = useCallback(() => {
+    if (hasMore && !isFetching) setLimit((n) => n + INBOX_PAGE);
+  }, [hasMore, isFetching]);
   const [openDirect] = useOpenDirectChatMutation();
   const groupCall = useGroupCall();
 
@@ -108,29 +137,20 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
     setParams(next, { replace: false });
   };
 
-  const conversations = useMemo(() => {
-    let list = inboxRes?.data || [];
-    if (filter === "unread") list = list.filter((c) => c.unread_count > 0 || c.marked_unread);
-    if (filter === "groups") list = list.filter((c) => c.type === "group");
-    const q = search.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (c) => c.title.toLowerCase().includes(q) || (c.other_user?.employee_id || "").toLowerCase().includes(q)
-    );
-  }, [inboxRes, search, filter]);
+  const conversations = inboxList;
 
-  // the open chat: from the chat list, or (a chat just started, not listed yet) from its details
+  // the open chat: from the chat list, or (a chat just started, or further down the list) from its details
   const { data: activeDetails } = useGetChatConversationQuery(activeId || 0, { skip: !activeId });
   const activeConv = useMemo(
-    () => (inboxRes?.data || []).find((c) => c.id === activeId) || (activeDetails?.data?.id === activeId ? activeDetails.data : null) || null,
-    [inboxRes, activeId, activeDetails],
+    () => inboxList.find((c) => c.id === activeId) || (activeDetails?.data?.id === activeId ? activeDetails.data : null) || null,
+    [inboxList, activeId, activeDetails],
   );
   useEffect(() => {
     onActiveChange?.(activeConv);
   }, [activeConv, onActiveChange]);
 
   // who is online among the people in my chats (the dots on the list)
-  usePresence((inboxRes?.data || []).map((c) => c.other_user?.id));
+  usePresence(inboxList.map((c) => c.other_user?.id));
 
   const emptyText =
     filter === "unread" ? "You're all caught up" : filter === "groups" ? "No groups yet. Make one with the group button above." : undefined;
@@ -192,7 +212,9 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
           )}
         <ConversationList
           conversations={conversations}
-          loading={isFetching}
+          loading={isFetching && !view}
+          hasMore={hasMore}
+          onLoadMore={loadMore}
           activeId={activeId}
           myId={myId}
           archived={archived}

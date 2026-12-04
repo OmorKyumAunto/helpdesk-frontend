@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
 import { ChatsCircle } from "@phosphor-icons/react";
 import { socket } from "../../hooks/socket";
-import { useGetChatInboxQuery, useGetChatMeQuery, useGetChatUnreadQuery } from "./api/chatEndPoints";
+import { INBOX_PAGE, useGetChatInboxQuery, useGetChatMeQuery, useGetChatUnreadQuery } from "./api/chatEndPoints";
 import { IChatMessage, IConversation } from "./types/chatTypes";
 import ChatAvatar from "./components/ChatAvatar";
 import ChatHead from "./components/ChatHead";
@@ -52,7 +52,8 @@ const ChatPanel: React.FC = () => {
   const [heads, setHeads] = useState<IConversation[]>([]); // minimised chats, newest first
   const headsRef = useRef(heads);
   headsRef.current = heads;
-  const { data: inboxRes } = useGetChatInboxQuery(undefined);
+  // the newest chats (for minimised chats and new-message previews): the same first page the list shows
+  const { data: inboxRes } = useGetChatInboxQuery({ limit: INBOX_PAGE });
   const [target, setTarget] = useState<{ id: number; at: number } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const openRef = useRef(open);

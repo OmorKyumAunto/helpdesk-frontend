@@ -2,9 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { message } from "antd";
+import { callNote, clearCallNote } from "./callNote";
 import { ChevronDown, Maximize2, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, Video, VideoOff } from "lucide-react";
 import HangUpIcon from "./HangUpIcon";
 import DeviceMenu from "./DeviceMenu";
+import { useMicLevel } from "./micLevel";
 import DraggableStage from "./DraggableStage";
 import CardViewButtons from "./CardViewButtons";
 import { CallView, useAutoWindow } from "./useCallView";
@@ -36,6 +38,10 @@ import {
   createLevelMeter,
   fmtClock,
   getMicrophone,
+  getMicrophoneOrSilence,
+  isSilentMicrophone,
+  micProblemText,
+  noSpeaker,
   preferVoiceCodecs,
   releaseMicrophone,
   steadyPlayout,
@@ -364,21 +370,22 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     stopTitle();
     setState({ ...IDLE, phase: "joining", room: preview });
     const attempt = attemptRef.current;
-    let stream: MediaStream;
-    try {
-      stream = await getMicrophone();
-    } catch {
-      if (attempt !== attemptRef.current) return;
-      if (from === "incoming") socket.emit("gcall:decline", { call_id: preview.call_id });
-      cleanup("Microphone blocked. Allow it in the browser to call.", false);
-      return;
-    }
+    // no microphone (or a blocked one) doesn't stop them joining: they listen until a microphone works
+    const { stream, problem } = await getMicrophoneOrSilence(() => getMicrophone());
     if (attempt !== attemptRef.current) {
       releaseMicrophone(stream); // left while the browser asked for the microphone
       return;
     }
     localRef.current = stream;
     setDevices((d) => ({ ...d, audioinput: micDeviceOf(stream) || d.audioinput }));
+    if (problem) {
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = false;
+      });
+      setState((st) => ({ ...st, muted: true }));
+      callNote("Microphone", problem);
+    }
+    void noSpeaker().then((none) => none && callNote("Speaker", "No speaker found. Plug in a speaker or headset to hear the call."));
     const withCamera = video && (await startCamera());
     if (attempt !== attemptRef.current) return;
     socket.timeout(8000).emit(event, payload, (err: unknown, res?: JoinReply) => {
@@ -402,6 +409,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         me: res.you || null,
         joinedAt: Date.now(),
         ringing: res.ringing || 0,
+        muted: !!problem, // listening without a microphone
         camera: !!withCamera,
         view: room.media === "video" || withCamera ? "window" : "pill",
       });
@@ -448,6 +456,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const toggleMute = () => {
     const stream = localRef.current;
     if (!stream) return;
+    // listening without a microphone: try it again (pickDevice swaps it in on every connection)
+    if (isSilentMicrophone(stream) && stateRef.current.muted) return void retryMicrophone();
     const muted = !stateRef.current.muted;
     stream.getAudioTracks().forEach((t) => {
       t.enabled = !muted;
@@ -540,6 +550,38 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const setView = (view: CallView) => {
     keepChosenView();
     setState((s) => ({ ...s, view, expanded: view === "window" ? s.expanded : false }));
+  };
+
+  /** No working microphone yet: try it again, swap it in for everyone, then unmute. */
+  const retryMicrophone = async () => {
+    const old = localRef.current;
+    if (!old) return;
+    try {
+      const next = await getMicrophone();
+      if (localRef.current !== old) {
+        releaseMicrophone(next); // left the call meanwhile
+        return;
+      }
+      const track = next.getAudioTracks()[0];
+      await Promise.all(
+        [...peers.current.values()].map((p) => {
+          const sender = audioSender(p.pc);
+          return sender && track ? sender.replaceTrack(track).catch(() => {}) : undefined;
+        }),
+      );
+      localRef.current = next;
+      const meId = stateRef.current.me?.id;
+      if (meId && meter.current) {
+        meter.current.remove(meId);
+        meter.current.add(meId, next);
+      }
+      releaseMicrophone(old);
+      setDevices((d) => ({ ...d, audioinput: micDeviceOf(next) || d.audioinput }));
+      setState((st) => ({ ...st, muted: false }));
+      clearCallNote("Microphone");
+    } catch (e) {
+      callNote("Microphone", micProblemText(e));
+    }
   };
 
   /** Switches the microphone, camera or speaker for everyone in the call (no reconnecting: the new
@@ -811,7 +853,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       {createPortal(
         // ringing, joining and "call ended" always use the pill
         live && state.view === "window" ? (
-          <GroupVideoStage api={api} levelOf={levelOf} />
+          <GroupVideoStage api={api} levelOf={levelOf} mic={localRef} />
         ) : (
           <GroupCallCard api={api} levelOf={levelOf} mini={live && state.view === "mini"} pos={pillPos} />
         ),
@@ -1136,7 +1178,13 @@ const TileVideo: React.FC<{ stream: MediaStream | null; mirror?: boolean }> = ({
   return <video ref={ref} className={mirror ? "is-mirror" : undefined} autoPlay playsInline muted />;
 };
 
-const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => number }> = ({ api, levelOf }) => {
+const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => number; mic: React.MutableRefObject<MediaStream | null> }> = ({
+  api,
+  levelOf,
+  mic,
+}) => {
+  const micBtn = useRef<HTMLButtonElement | null>(null);
+  useMicLevel(mic, micBtn);
   const { state, streams, preview, screen } = api;
   const [now, setNow] = useState(Date.now());
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -1239,7 +1287,8 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
       <div className="vstage-controls">
         <button
           type="button"
-          className={`vstage-btn${state.muted ? " is-off" : ""}`}
+          ref={micBtn}
+          className={`vstage-btn is-mic${state.muted ? " is-off" : ""}`}
           onClick={api.toggleMute}
           aria-label={state.muted ? "Unmute" : "Mute"}
           aria-pressed={state.muted}

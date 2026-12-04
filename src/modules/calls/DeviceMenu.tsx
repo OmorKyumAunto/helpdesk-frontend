@@ -96,16 +96,24 @@ const DeviceMenu: React.FC<Props> = ({ current, onPick, variant, showCamera = tr
       arrow={false}
       destroyTooltipOnHide
     >
-      <Tooltip title={open ? undefined : "Microphone, camera and speaker"} zIndex={2700}>
+      {variant === "stage" ? (
+        // the call window's buttons share one tooltip style (data-tip)
         <button
           type="button"
-          className={variant === "stage" ? `vstage-btn${open ? " is-on" : ""}` : "callcard-btn is-mute"}
+          className={`vstage-btn${open ? " is-on" : ""}`}
           aria-label="Choose microphone, camera and speaker"
           aria-expanded={open}
+          data-tip={open ? undefined : "Devices"}
         >
-          <Settings2 size={variant === "stage" ? 20 : 18} />
+          <Settings2 size={20} />
         </button>
-      </Tooltip>
+      ) : (
+        <Tooltip title={open ? undefined : "Microphone, camera and speaker"} zIndex={2700}>
+          <button type="button" className="callcard-btn is-mute" aria-label="Choose microphone, camera and speaker" aria-expanded={open}>
+            <Settings2 size={18} />
+          </button>
+        </Tooltip>
+      )}
     </Popover>
   );
 };
