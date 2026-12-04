@@ -27,6 +27,7 @@ import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useSearchParams } from "react-router-dom";
 import { LuUsers2 } from "react-icons/lu";
+import { MdOutlineLockReset } from "react-icons/md";
 import { setCommonModal } from "../../../app/slice/modalSlice";
 import { RootState } from "../../../app/store/store";
 import { useGetMeQuery } from "../../../app/api/userApi";
@@ -36,6 +37,7 @@ import {
   useDeleteEmployeeMutation,
   useGetEmployeesQuery,
   useGetDepartmentsQuery,
+  useResetEmployeePasswordToDefaultMutation,
   useUpdateEmployeeStatusMutation,
 } from "../api/employeeEndPoint";
 import ActionIconButton from "../components/ActionIconButton";
@@ -54,6 +56,9 @@ const { Text } = Typography;
 
 const PAGE_SIZE_OPTIONS = ["50", "100", "200", "300", "500", "1000", "3000"];
 
+// ZingHR often stores "N/A", a name or a website instead of an e-mail
+const hasMail = (email?: string) => /[^\s@]+@[^\s@]+\.[A-Za-z]{2,}/.test(String(email || ""));
+
 const EmployeeList = () => {
   const dispatch = useDispatch();
   const { roleId } = useSelector((state: RootState) => state.userSlice);
@@ -63,6 +68,7 @@ const EmployeeList = () => {
 
   const [deleteEmployee] = useDeleteEmployeeMutation();
   const [updateStatus] = useUpdateEmployeeStatusMutation();
+  const [resetPassword] = useResetEmployeePasswordToDefaultMutation();
 
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
 
@@ -168,6 +174,30 @@ const EmployeeList = () => {
           </Tooltip>
         </>
       )}
+      {roleId === 1 && profile?.data?.id !== record.id && (
+        <Popconfirm
+          title="Reset password to default?"
+          description={
+            <div style={{ maxWidth: 280 }}>
+              {hasMail(record.email)
+                ? `${record.name || "This employee"}'s password becomes their employee ID${
+                    record.employee_id ? ` (${record.employee_id})` : ""
+                  }. At their next sign-in they'll choose a new one with a code sent to ${record.email}.`
+                : "There's no valid e-mail on this employee, so they couldn't receive the code to set a new password. Add an e-mail first."}
+            </div>
+          }
+          onConfirm={() => record?.id && resetPassword(record.id)}
+          okText="Reset"
+          cancelText="Cancel"
+          okButtonProps={{ disabled: !hasMail(record.email) }}
+          // into the page body: inside the row, the list's scrolling container would clip it; below the
+          // button, so the button's own tooltip (above it) doesn't cover Cancel / Reset
+          getPopupContainer={() => document.body}
+          placement="bottomRight"
+        >
+          <ActionIconButton title="Reset password to default" tone="amber" icon={<MdOutlineLockReset size={18} />} />
+        </Popconfirm>
+      )}
       {roleId === 1 && (
         <Popconfirm
           title="Delete the employee"
@@ -175,6 +205,8 @@ const EmployeeList = () => {
           onConfirm={() => record?.id && deleteEmployee(record.id)}
           okText="Yes"
           cancelText="No"
+          getPopupContainer={() => document.body}
+          placement="bottomRight"
         >
           <ActionIconButton title="Delete" tone="red" icon={<DeleteOutlined />} />
         </Popconfirm>

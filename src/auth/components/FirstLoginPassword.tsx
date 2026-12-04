@@ -87,7 +87,7 @@ export const FirstLoginPassword = ({ setup, onClose }: { setup: FirstLoginSetup 
       </div>
 
       {!setup.hasEmail ? (
-        <Alert type="warning" showIcon message="There's no e-mail on your account, so we can't send a code. Please contact IT support to set your password." />
+        <Alert type="warning" showIcon message="There's no valid e-mail on your account, so we can't send a code. Please contact IT support to set your password." />
       ) : (
         <>
           <div style={{ fontWeight: 600, margin: "8px 0 6px" }}>

@@ -28,6 +28,7 @@ const ActionIconButton = forwardRef<HTMLButtonElement, Props>(
         <motion.button
           ref={ref}
           type="button"
+          aria-label={title}
           onClick={(e) => {
             e.stopPropagation();
             onClick?.(e);

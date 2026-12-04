@@ -207,6 +207,22 @@ export const employeeEndPoint = api.injectEndpoints({
       },
       invalidatesTags: () => ["employee"],
     }),
+    // Super Admin only: the password goes back to the employee ID; the first-login flow then makes
+    // the person choose a new one with an e-mail code.
+    resetEmployeePasswordToDefault: build.mutation<HTTPResponse<unknown>, number>({
+      query: (id) => ({
+        url: `/employee/reset-password-default/${id}`,
+        method: "POST",
+      }),
+      onQueryStarted: async (_arg, { queryFulfilled }) => {
+        try {
+          const { data } = await queryFulfilled;
+          notification("success", (data as any)?.message || "Password reset to the employee ID");
+        } catch (err: any) {
+          notification("error", err?.error?.data?.message || err?.data?.message || "Couldn't reset the password");
+        }
+      },
+    }),
   }),
 });
 
@@ -224,4 +240,5 @@ export const {
   useUpdateEmployeeStatusMutation,
   useChangeEmployeePasswordMutation,
   useUpdateEmployeeSeatingLocationMutation,
+  useResetEmployeePasswordToDefaultMutation,
 } = employeeEndPoint;
