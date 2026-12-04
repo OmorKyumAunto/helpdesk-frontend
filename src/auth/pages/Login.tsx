@@ -3,6 +3,8 @@ import { Col, Divider, Form, Image, Input, Row } from "antd";
 import { motion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
 import { useLoginMutation } from "../../app/api/api";
+import { useState } from "react";
+import FirstLoginPassword, { FirstLoginSetup } from "../components/FirstLoginPassword";
 import logo from "../../assets/logo.png";
 import itlogo from "../../assets/itlogo.png";
 import googleplay from "../../assets/googleplay.png";
@@ -17,12 +19,21 @@ type IInputs = {
 export const Login = () => {
   const navigate = useNavigate();
   const [login, { isLoading }] = useLoginMutation();
+  const [setup, setSetup] = useState<FirstLoginSetup | null>(null);
   const onFinish = (values: IInputs) => {
     const body = {
       id: values.id,
       password: values.password,
     };
-    login(body);
+    login(body)
+      .unwrap()
+      .catch((err: any) => {
+        // first sign-in with the default password: set a new one (e-mail code) before going in
+        if (err?.status === 403 && err?.data?.code === "password_setup_required") {
+          const d = err.data.data || {};
+          setSetup({ setupToken: d.setup_token, employeeId: values.id, email: d.email || "your e-mail", hasEmail: d.has_email !== false });
+        }
+      });
   };
 
   const handlePlayStoreClick = () => {
@@ -31,6 +42,7 @@ export const Login = () => {
 
   return (
     <>
+      <FirstLoginPassword setup={setup} onClose={() => setSetup(null)} />
       <motion.div
         className="login-container"
         initial={{ opacity: 0 }}
