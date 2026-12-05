@@ -160,6 +160,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const roleRef = useRef<"caller" | "callee" | null>(null);
   const watchRef = useRef<number[]>([]); // "still connecting" retry and give-up timers
   const recoveringRef = useRef(false); // a failed connection is looking for new network paths
+  // The server has confirmed this device is in the call (invite or accept answered). Until then a
+  // reconnect must not "resume" it: for a call being answered the server would say it has ended.
+  const joinedRef = useRef(false);
 
   const signal = (data: unknown) => {
     if (callIdRef.current) socket.emit("call:signal", { call_id: callIdRef.current, data });
@@ -219,6 +222,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setRemoteStream(null);
     pendingIce.current = [];
     callIdRef.current = null;
+    joinedRef.current = false;
     if (remoteAudio.current) remoteAudio.current.srcObject = null;
     if (endTimer.current) window.clearTimeout(endTimer.current);
     if (notice) {
@@ -462,6 +466,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
         callIdRef.current = res.call_id;
+        joinedRef.current = true;
         setState((s) => ({ ...s, callId: res.call_id!, peer: res.callee || s.peer, notice: null }));
         playCalling(); // "Calling…" until their device rings ("call:ringing")
       },
@@ -494,7 +499,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       socket.timeout(8000).emit("call:accept", { call_id: s.callId }, (err: unknown, res?: { ok: boolean; message?: string }) => {
         if (attempt !== attemptRef.current) return;
         if (err || !res?.ok) cleanup(res?.message || "This call is no longer available.", false);
-        else watchConnecting();
+        else {
+          joinedRef.current = true;
+          watchConnecting();
+        }
       });
     } catch {
       if (attempt !== attemptRef.current) return;
@@ -828,7 +836,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const onConnect = () => {
       const callId = callIdRef.current;
-      if (!callId || stateRef.current.phase === "incoming") return;
+      if (!callId || !joinedRef.current || stateRef.current.phase === "incoming") return;
       const attempt = attemptRef.current;
       socket.timeout(8000).emit("call:resume", { call_id: callId }, (err: unknown, res?: { ok: boolean }) => {
         if (attempt !== attemptRef.current) return;
