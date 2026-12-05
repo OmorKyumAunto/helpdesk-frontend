@@ -159,6 +159,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const attemptRef = useRef(0); // bumps on every cleanup, so late replies from a finished call are ignored
   const roleRef = useRef<"caller" | "callee" | null>(null);
   const watchRef = useRef<number[]>([]); // "still connecting" retry and give-up timers
+  const recoveringRef = useRef(false); // a failed connection is looking for new network paths
 
   const signal = (data: unknown) => {
     if (callIdRef.current) socket.emit("call:signal", { call_id: callIdRef.current, data });
@@ -293,7 +294,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else if (conn === "disconnected" || ice === "disconnected") {
         setState((s) => ({ ...s, reconnecting: true }));
       } else if (conn === "failed" || ice === "failed") {
-        if (pcRef.current === pc) void giveUp("failed");
+        if (pcRef.current === pc) recover(pc);
       }
     };
     pc.onconnectionstatechange = onState;
@@ -323,6 +324,30 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearWatch = () => {
     watchRef.current.forEach((t) => window.clearTimeout(t));
     watchRef.current = [];
+    recoveringRef.current = false;
+  };
+
+  /**
+   * The connection failed. Often that is only a network change on one side (a phone moving between
+   * Wi-Fi and mobile data, a weak signal for a moment), so look for new network paths for a while
+   * instead of hanging up at once. Only the caller can offer new paths: as the caller this restarts ICE;
+   * as the callee it tells the server it is back (call:resume) and the caller restarts on call:peer-resumed.
+   */
+  const recover = (pc: RTCPeerConnection) => {
+    if (recoveringRef.current) return;
+    recoveringRef.current = true;
+    const attempt = attemptRef.current;
+    setState((s) => ({ ...s, reconnecting: true }));
+    if (roleRef.current === "caller") void restartIce();
+    else if (callIdRef.current) socket.emit("call:resume", { call_id: callIdRef.current });
+    watchRef.current.push(
+      window.setTimeout(() => {
+        recoveringRef.current = false;
+        if (attempt !== attemptRef.current || pcRef.current !== pc) return;
+        const ok = pc.connectionState === "connected" || pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed";
+        if (!ok) void giveUp("failed");
+      }, 30000),
+    );
   };
 
   /** Tells the server what the attempt saw (kinds and counts of network paths, no addresses), for its log. */
