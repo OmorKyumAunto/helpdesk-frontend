@@ -734,6 +734,11 @@ body.hdcall-fills-screen .hdchat-heads { display: none !important; }
 }
 .rc-chip button:hover { background: #dc2626; }
 .rc-chip.is-wait .rc-chip-dot { background: #f59e0b; box-shadow: none; animation: rc-blink 1.2s ease-in-out infinite; }
+/* "No admin rights": a quiet tag, the explanation is in its tooltip */
+.rc-chip .rc-chip-tag {
+  flex: none; padding: 2px 8px; border-radius: 999px; cursor: help;
+  background: rgba(250, 204, 21, 0.16); color: #fde68a; font-size: 11.5px; font-weight: 600;
+}
 @keyframes rc-blink { 50% { opacity: 0.35; } }
 /* Windows asks for permission on the other PC: the frozen share gets a calm waiting card */
 .rc-surface-wait {

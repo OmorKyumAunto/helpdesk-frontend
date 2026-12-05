@@ -1168,7 +1168,8 @@ const VideoStage: React.FC<{
       ) : (
         state.camera && preview && <VideoEl stream={preview} className="vstage-local" mirror />
       )}
-      {(theirScreen || state.screen) && (
+      {/* not while controlling their PC: the chip at the top already says so */}
+      {((theirScreen && !(rc.role === "controller" && rc.state === "live")) || state.screen) && (
         <div className={`vstage-chip${state.screen ? " is-me" : ""}`} role="status">
           <MonitorUp size={14} />
           {state.screen ? (

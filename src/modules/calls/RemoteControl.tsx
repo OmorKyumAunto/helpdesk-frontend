@@ -371,14 +371,13 @@ export const RemoteConsent: React.FC<{
 export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
   let text = "";
   let action = "Stop";
+  // while controlling, keep it to a few words: the person's screen is what matters
+  let limited = false;
   if (rc.role === "controller") {
     if (rc.state === "asking") (text = `Asking ${rc.target} to allow control…`), (action = "Cancel");
     else if (rc.state === "starting") (text = `${rc.target} is opening DBL Remote Help…`), (action = "Cancel");
     else if (rc.state === "live" && rc.secure) text = `Windows is asking ${rc.target} for permission. Ask them to click Yes on their PC.`;
-    else if (rc.state === "live")
-      text = rc.admin
-        ? `You're controlling ${rc.target}'s PC. Click their screen to use it.`
-        : `You're controlling ${rc.target}'s PC, without admin rights: installers and admin windows won't respond.`;
+    else if (rc.state === "live") (text = `Controlling ${rc.target}`), (limited = !rc.admin);
   } else if (rc.role === "target" && rc.state === "live") {
     text = `${rc.controller} is controlling your PC`;
   }
@@ -395,6 +394,14 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
         >
           <i className="rc-chip-dot" />
           <span>{text}</span>
+          {limited && (
+            <span
+              className="rc-chip-tag"
+              title="DBL Remote Help is running without admin rights on their PC: installers and admin windows won't respond to you."
+            >
+              No admin rights
+            </span>
+          )}
           <button type="button" onClick={rc.stop}>
             {action}
           </button>
