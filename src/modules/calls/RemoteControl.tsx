@@ -60,11 +60,11 @@ const ENDED_TEXT: Record<string, string> = {
   time_limit: "Remote control ended after 2 hours",
 };
 
-// DBL Remote Help's Microsoft Store ID (Partner Center > Product identity > Store ID). With it, first-time
-// users can also install the helper from the Store, which Windows trusts (no "Windows protected your PC"
-// warning). While it's empty, only the installer is offered. The Store ID is 9P4JTNQH94QJ: put it back
-// here once Microsoft has approved the listing (submitted 2026-12-03, waiting for certification).
-const STORE_ID = "";
+// DBL Remote Help's Microsoft Store ID (Partner Center > Product identity > Store ID). First-time users can
+// install the helper from the Store, which Windows trusts (no "Windows protected your PC" warning); the
+// installer stays as the other option. Live on the Store since 2026-12-05:
+// https://apps.microsoft.com/detail/9P4JTNQH94QJ. Set it to "" to offer only the installer again.
+const STORE_ID = "9P4JTNQH94QJ";
 const storeLink = STORE_ID ? `ms-windows-store://pdp/?ProductId=${STORE_ID}` : null;
 
 const helperLinks = (token: string) => {
