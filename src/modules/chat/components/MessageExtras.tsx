@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { Popover, message as toast } from "antd";
 import { Mic, Pause, Play, Reply, Send, Trash2, X } from "lucide-react";
 import { IChatMessage, IReaction, IReplyRef, ITextMeta, IVoiceMeta } from "../types/chatTypes";
@@ -140,6 +140,24 @@ export const ReactionPill: React.FC<{
   onReact: (m: IChatMessage, emoji: string) => void;
 }> = ({ m, myId, nameOf, onReact }) => {
   const list = m.reactions || [];
+  // a soft pop when the reactions change while the chat is open (not for ones already there on opening)
+  const pill = useRef<HTMLButtonElement>(null);
+  const sig = m.deleted ? "" : list.map((r) => `${r.emoji}${r.count}`).join("|");
+  const seen = useRef(sig);
+  useEffect(() => {
+    if (seen.current === sig) return;
+    seen.current = sig;
+    if (!sig || !pill.current?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    pill.current.animate(
+      [
+        { transform: "scale(0.4)", opacity: 0 },
+        { transform: "scale(1.12)", opacity: 1, offset: 0.55 },
+        { transform: "scale(0.97)", offset: 0.8 },
+        { transform: "scale(1)", opacity: 1 },
+      ],
+      { duration: 420, easing: "cubic-bezier(0.22, 0.8, 0.3, 1)" }
+    );
+  }, [sig]);
   if (!list.length || m.deleted) return null;
   const total = list.reduce((n, r) => n + r.count, 0);
   const mine = myReaction(m, myId);
@@ -172,6 +190,7 @@ export const ReactionPill: React.FC<{
   return (
     <Popover content={content} trigger="click" placement="top" overlayClassName="hdchat-react-pop" destroyTooltipOnHide>
       <button
+        ref={pill}
         type="button"
         className={`hdchat-reactions${mine ? " is-mine" : ""}`}
         aria-label={`Reactions: ${list.map((r) => `${r.emoji} ${r.count}`).join(", ")}. Show who reacted`}

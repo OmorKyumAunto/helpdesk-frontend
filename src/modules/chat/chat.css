@@ -715,7 +715,7 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hdchat * { transition: none !important; animation: none !important; }
+  .hdchat *, .hdchat-quick-pop *, .hdchat-menu-pop * { transition: none !important; animation: none !important; }
 }
 
 /* the end of the chat list while more chats load */
@@ -772,6 +772,8 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 }
 .hdchat-row.is-mine .hdchat-actions { left: auto; right: calc(100% + 8px); }
 .hdchat-row:hover .hdchat-actions, .hdchat-row.is-picking .hdchat-actions, .hdchat-actions:focus-within { opacity: 1; pointer-events: auto; }
+/* its menu and picker open inside it, so while open it sits above the next messages' buttons */
+.hdchat-row.is-picking .hdchat-actions { z-index: 30; }
 .hdchat .hdchat-act {
   width: 30px; height: 30px; border: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
@@ -781,18 +783,38 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 .hdchat .hdchat-act:hover { background: #eef3f0; color: var(--hd-ink); }
 .hdchat .hdchat-act:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 1px; }
 
-/* the six quick reactions (in their own pop-up, and on top of the message menu) */
+/* the six quick reactions (in their own pop-up, and on top of the message menu), Messenger style:
+   they rise in one after another, the one under the mouse grows and lifts, mine sits on a soft grey disc */
 .hdchat-quick { display: flex; gap: 2px; }
 .hdchat-quick-btn, .hdchat .hdchat-quick-btn {
-  width: 38px; height: 38px; border: 0; border-radius: 50%;
+  width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; font-size: 22px; cursor: pointer;
-  transition: transform 0.14s cubic-bezier(0.3, 1.6, 0.5, 1), background 0.12s;
+  background: transparent; font-size: 26px; cursor: pointer;
+  transition: background-color 0.2s ease;
+  animation: hdchat-emoji-in 0.44s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: calc(var(--i, 0) * 32ms);
 }
-.hdchat-quick-btn:hover, .hdchat .hdchat-quick-btn:hover { transform: scale(1.2); background: #f1f4f2; }
-.hdchat-quick-btn.is-on, .hdchat .hdchat-quick-btn.is-on { background: #e3f4e8; box-shadow: inset 0 0 0 1.5px var(--hd-green); }
+.hdchat-quick-btn:nth-child(2) { --i: 1; }
+.hdchat-quick-btn:nth-child(3) { --i: 2; }
+.hdchat-quick-btn:nth-child(4) { --i: 3; }
+.hdchat-quick-btn:nth-child(5) { --i: 4; }
+.hdchat-quick-btn:nth-child(6) { --i: 5; }
+.hdchat-quick-btn .hdchat-emoji {
+  display: block; transform-origin: 50% 75%;
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.hdchat-quick-btn:hover .hdchat-emoji, .hdchat-quick-btn:focus-visible .hdchat-emoji { transform: translateY(-5px) scale(1.32); }
+.hdchat-quick-btn:active .hdchat-emoji { transform: translateY(-2px) scale(1.1); transition-duration: 0.08s; }
+.hdchat-quick-btn.is-on, .hdchat .hdchat-quick-btn.is-on { background: #e8eaed; }
 .hdchat-quick-btn:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 1px; }
-.hdchat-quick-pop .ant-popover-inner { border-radius: 999px; padding: 5px 6px; box-shadow: 0 10px 30px rgba(18, 20, 23, 0.16), 0 0 0 1px rgba(18, 20, 23, 0.04); }
+@keyframes hdchat-emoji-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.3); }
+  to { opacity: 1; transform: none; }
+}
+.hdchat-quick-pop .ant-popover-inner {
+  border-radius: 999px; padding: 5px 6px;
+  box-shadow: 0 8px 28px rgba(18, 20, 23, 0.14), 0 1px 3px rgba(18, 20, 23, 0.08), 0 0 0 1px rgba(18, 20, 23, 0.03);
+}
 .hdchat-menu-pop {
   background: #fff; border-radius: 18px; padding: 6px; font-family: var(--hd-font);
   box-shadow: 0 10px 30px rgba(18, 20, 23, 0.16), 0 0 0 1px rgba(18, 20, 23, 0.04);
@@ -828,20 +850,22 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
   100% { box-shadow: 0 0 0 3px rgba(76, 175, 110, 0); }
 }
 
-/* reactions: one pill hanging off the bubble's lower edge */
+/* reactions: one white badge hanging off the bubble's lower edge, as in Messenger (mine looks the same;
+   it pops in softly when a reaction is added or changed, see ReactionPill) */
 .hdchat .hdchat-reactions {
   align-self: flex-start; position: relative; z-index: 1;
-  margin: -8px 0 0 12px; height: 26px; padding: 0 9px 0 6px;
-  display: inline-flex; align-items: center; gap: 1px;
-  border: 0; border-radius: 999px; background: #fff; color: var(--hd-text-2); cursor: pointer;
+  margin: -8px 0 0 12px; height: 24px; min-width: 24px; padding: 0 5px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 1px;
+  border: 0; border-radius: 999px; background: #fff; color: #65676b; cursor: pointer;
   font-size: 14px;
-  box-shadow: 0 2px 8px rgba(18, 20, 23, 0.12), 0 0 0 1px rgba(18, 20, 23, 0.05);
-  transition: transform 0.12s;
+  box-shadow: 0 1px 2px rgba(18, 20, 23, 0.16), 0 2px 8px rgba(18, 20, 23, 0.07);
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
 }
 .hdchat-row.is-mine .hdchat-reactions { align-self: flex-end; margin: -8px 12px 0 0; }
-.hdchat .hdchat-reactions.is-mine { box-shadow: 0 2px 8px rgba(18, 20, 23, 0.12), 0 0 0 1.5px var(--hd-green); }
-.hdchat .hdchat-reactions:hover { transform: translateY(-1px); }
-.hdchat-reactions-count { margin-left: 4px; font-size: 12px; font-weight: 500; font-family: var(--hd-font); }
+.hdchat .hdchat-reactions:hover { transform: translateY(-1px) scale(1.06); box-shadow: 0 2px 4px rgba(18, 20, 23, 0.12), 0 6px 14px rgba(18, 20, 23, 0.1); }
+.hdchat .hdchat-reactions:active { transform: scale(0.95); transition-duration: 0.08s; }
+.hdchat .hdchat-reactions:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 2px; }
+.hdchat-reactions-count { margin: 0 2px 0 4px; font-size: 12px; font-weight: 500; font-family: var(--hd-font); }
 .hdchat-react-pop .ant-popover-inner { border-radius: 16px; padding: 6px; }
 .hdchat-react-who { list-style: none; margin: 0; padding: 0; min-width: 200px; max-height: 260px; overflow: auto; font-family: var(--hd-font); }
 .hdchat-react-who li > div, .hdchat-react-who li > button {
