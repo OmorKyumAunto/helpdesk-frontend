@@ -17,20 +17,23 @@ import { forgetConversation, setActiveConversation } from "../store/chatSlice";
 import { useGroupCall } from "../../calls/GroupCallProvider";
 import { usePresence } from "../hooks/usePresence";
 import ConversationList from "../components/ConversationList";
+import CallHistory from "../components/CallHistory";
 import ConversationView from "../components/ConversationView";
 import NewChatModal from "../components/NewChatModal";
 import WindowControls, { WindowActions } from "../components/WindowControls";
+import { OPEN_CHAT_EVENT } from "../utils/openChat";
 import "../chat.css";
 
 // lists whose scrollbar shows only while they scroll (see chat.css)
 const SCROLLERS = ".hdchat-list, .hdchat-scroll, .hdchat-info-body, .hdchat-picker-list, .hdchat-chips";
 const scrollTimers = new WeakMap<Element, number>();
 
-type Filter = "all" | "unread" | "groups" | "archived";
+type Filter = "all" | "unread" | "groups" | "calls" | "archived";
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "All" },
   { key: "unread", label: "Unread" },
   { key: "groups", label: "Groups" },
+  { key: "calls", label: "Calls" },
   { key: "archived", label: "Archived" },
 ];
 
@@ -85,7 +88,9 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
     if (query) a.search = query;
     return a;
   }, [limit, archived, filter, query]);
-  const { currentData: inboxNow, isFetching } = useGetChatInboxQuery(inboxArgs);
+  // the Calls tab shows the call history instead (the chat list isn't fetched meanwhile)
+  const showCalls = filter === "calls";
+  const { currentData: inboxNow, isFetching } = useGetChatInboxQuery(inboxArgs, { skip: showCalls });
   // while 10 more load, the chats already shown stay on screen (but not another filter's or search's)
   const shown = useRef<{ key: string; list: IConversation[]; more: boolean } | null>(null);
   if (inboxNow) shown.current = { key: listKey, list: inboxNow.data || [], more: !!inboxNow.has_more };
@@ -137,6 +142,19 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
     setParams(next, { replace: false });
   };
 
+  // full-screen tab (no floating messenger here): "open this chat" from elsewhere, e.g. a call's chat button
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    if (embedded) return;
+    const onOpen = (e: Event) => {
+      const id = (e as CustomEvent<{ conversationId?: number }>).detail?.conversationId;
+      if (id) openRef.current(id);
+    };
+    window.addEventListener(OPEN_CHAT_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_CHAT_EVENT, onOpen);
+  }, [embedded]);
+
   const conversations = inboxList;
 
   // the open chat: from the chat list, or (a chat just started, or further down the list) from its details
@@ -170,7 +188,12 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
       <aside className="hdchat-side" aria-label="Chats">
         <label className="hdchat-search">
           <Search size={18} aria-hidden="true" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" aria-label="Search chats" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={showCalls ? "Search calls" : "Search"}
+            aria-label={showCalls ? "Search calls" : "Search chats"}
+          />
         </label>
         <div className="hdchat-side-card">
           <div className="hdchat-side-title">
@@ -210,6 +233,9 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
               <WifiOff size={14} /> Connecting… messages will send when you're back online.
             </div>
           )}
+        {showCalls ? (
+          <CallHistory search={search} onOpenChat={open} />
+        ) : (
         <ConversationList
           conversations={conversations}
           loading={isFetching && !view}
@@ -227,6 +253,7 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
           search={search}
           emptyText={emptyText}
         />
+        )}
         </div>
       </aside>
 
@@ -250,7 +277,7 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
             <span className="hdchat-welcome-icon" aria-hidden="true">
               <MessagesSquare size={34} />
             </span>
-            <h2>DBL Helpdesk Messenger</h2>
+            <h2>DBL Connect Messenger</h2>
             <p>Chat, voice call or video call anyone in DBL Group, one-to-one or in a group.</p>
             <div className="hdchat-welcome-actions">
               <button type="button" className="hdchat-pill is-primary" onClick={() => setModal("direct")}>

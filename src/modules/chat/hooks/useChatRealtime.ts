@@ -6,12 +6,14 @@ import { chatEndPoint } from "../api/chatEndPoints";
 import {
   applyReceipt,
   messageDeleted,
+  messageEdited,
   setConnected,
+  setReactions,
   setTyping,
   updatePresence,
   upsertMessage,
 } from "../store/chatSlice";
-import { IChatMessage, IReceipt } from "../types/chatTypes";
+import { IChatMessage, IPin, IReaction, IReceipt } from "../types/chatTypes";
 import { playMessagePing } from "../utils/chatSound";
 
 /* Listens to the live chat events once per tab and keeps the Redux state and the RTK Query
@@ -37,9 +39,10 @@ export const useChatRealtime = (myId: number | null) => {
       if (message.kind === "system") {
         dispatch(chatEndPoint.util.invalidateTags([{ type: "chat_conversation", id: message.conversation_id }]));
       }
+      if (message.kind === "call") dispatch(chatEndPoint.util.invalidateTags(["chat_calls"]));
       const mine = message.sender_id === myIdRef.current;
       const looking = store.getState().chat.activeConversationId === message.conversation_id && document.visibilityState === "visible";
-      if (!mine && message.kind === "text" && !looking) playMessagePing();
+      if (!mine && (message.kind === "text" || message.kind === "voice") && !looking) playMessagePing();
     };
 
     const onReceipt = (r: IReceipt) => {
@@ -51,6 +54,18 @@ export const useChatRealtime = (myId: number | null) => {
       dispatch(messageDeleted(p));
       refreshInbox();
     };
+    const onReaction = (p: { conversation_id: number; message_id: number; reactions: IReaction[] }) => dispatch(setReactions(p));
+    const onEdited = (p: { conversation_id: number; message: IChatMessage }) => {
+      dispatch(messageEdited(p.message));
+      refreshInbox();
+    };
+    // the pinned bar of an open chat follows at once
+    const onPins = (p: { conversation_id: number; pins: IPin[] }) =>
+      dispatch(
+        chatEndPoint.util.updateQueryData("getChatConversation", p.conversation_id, (draft) => {
+          if (draft.data) draft.data.pins = p.pins;
+        })
+      );
     const onChanged = (p: { conversation_id: number }) => {
       refreshInbox();
       dispatch(chatEndPoint.util.invalidateTags([{ type: "chat_conversation", id: p.conversation_id }]));
@@ -68,6 +83,9 @@ export const useChatRealtime = (myId: number | null) => {
     socket.on("chat:receipt", onReceipt);
     socket.on("chat:typing", onTyping);
     socket.on("chat:message-deleted", onDeleted);
+    socket.on("chat:reaction", onReaction);
+    socket.on("chat:message-edited", onEdited);
+    socket.on("chat:pins", onPins);
     socket.on("chat:conversation-changed", onChanged);
     socket.on("presence:update", onPresence);
     socket.on("connect", onConnect);
@@ -79,6 +97,9 @@ export const useChatRealtime = (myId: number | null) => {
       socket.off("chat:receipt", onReceipt);
       socket.off("chat:typing", onTyping);
       socket.off("chat:message-deleted", onDeleted);
+      socket.off("chat:reaction", onReaction);
+      socket.off("chat:message-edited", onEdited);
+      socket.off("chat:pins", onPins);
       socket.off("chat:conversation-changed", onChanged);
       socket.off("presence:update", onPresence);
       socket.off("connect", onConnect);

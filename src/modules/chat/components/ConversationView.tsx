@@ -1,28 +1,42 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Modal, Tooltip, message as toast } from "antd";
-import { ArrowDown, ArrowLeft, Info, Phone, PhoneCall, Send, Video } from "lucide-react";
+import type { TextAreaRef } from "antd/es/input/TextArea";
+import { ArrowDown, ArrowLeft, Check, Info, Mic, Phone, PhoneCall, Search, Send, Video } from "lucide-react";
 import { socket } from "../../../hooks/socket";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
 import {
+  chatEndPoint,
   useDeleteChatMessageMutation,
+  useEditChatMessageMutation,
   useGetChatConversationQuery,
   useLazyGetChatMessagesQuery,
+  usePinChatMessageMutation,
+  useReactChatMessageMutation,
   useSendChatMessageMutation,
+  useSendChatVoiceMutation,
 } from "../api/chatEndPoints";
 import {
   markFailed,
+  mergeMessages,
+  messageEdited,
   prependMessages,
   seedMessages,
   setParticipants,
+  setReactions,
   upsertMessage,
 } from "../store/chatSlice";
-import { IChatMessage, IConversation } from "../types/chatTypes";
+import { IChatMessage, IConversation, IPin, IReaction, ITextMeta, IVoiceMeta } from "../types/chatTypes";
+import { EditBar, PinnedBar, SearchPanel, SeenByModal } from "./ChatTools";
 import { dayLabel, lastSeenText, newClientId, startsGroup } from "../utils/format";
+import { VOICE_NOTES_ENABLED, rememberVoice, stopVoice } from "../utils/voice";
+import { useVoiceRecorder } from "../hooks/useVoiceRecorder";
+import { RecordingBar, ReplyBar, myReaction, replyRefOf, withMine } from "./MessageExtras";
 import { useCall } from "../../calls/CallProvider";
 import { inGroupCall, useGroupCall } from "../../calls/GroupCallProvider";
 import ChatAvatar from "./ChatAvatar";
 import { MessagesSkeleton, RingSpinner } from "./Loading";
 import MessageBubble, { Tick } from "./MessageBubble";
+import ForwardModal from "./ForwardModal";
 import ChatInfoPanel from "./ChatInfoPanel";
 import { useNow, usePresence } from "../hooks/usePresence";
 
@@ -43,6 +57,7 @@ type Props = {
 };
 
 const EMPTY: IChatMessage[] = [];
+const EMPTY_PINS: IPin[] = [];
 // a chat opens with its latest 15 messages; scrolling up loads 15 older ones at a time
 const PAGE = 15;
 
@@ -59,7 +74,11 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   const connected = useAppSelector((s) => s.chat.connected);
   const [fetchMessages] = useLazyGetChatMessagesQuery();
   const [sendRest] = useSendChatMessageMutation();
+  const [sendVoiceRest] = useSendChatVoiceMutation();
+  const [reactRest] = useReactChatMessageMutation();
   const [deleteMessage] = useDeleteChatMessageMutation();
+  const [editRest] = useEditChatMessageMutation();
+  const [pinRest] = usePinChatMessageMutation();
   const call = useCall();
   const groupCall = useGroupCall();
 
@@ -69,7 +88,15 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   const [showJump, setShowJump] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [confirmGroupCall, setConfirmGroupCall] = useState<"audio" | "video" | null>(null);
+  const [forwarding, setForwarding] = useState<IChatMessage | null>(null);
+  const [replyTo, setReplyTo] = useState<IChatMessage | null>(null);
+  const [editing, setEditing] = useState<IChatMessage | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [seenBy, setSeenBy] = useState<IChatMessage | null>(null);
   const closeInfo = useCallback(() => setInfoOpen(false), []);
+  const inputRef = useRef<TextAreaRef | null>(null);
+  // my recordings, kept until the server has them (to send again after a failure)
+  const voiceBlobs = useRef(new Map<string, Blob>());
   const [, setTick] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -178,6 +205,9 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
     stick.current = true;
     setShowJump(false);
     setDraft("");
+    setReplyTo(null);
+    setEditing(null);
+    setSearchOpen(false);
   }, [conversationId]);
 
   const loadOlder = async () => {
@@ -247,13 +277,15 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
 
   /* ── sending: shown at once, confirmed by the server (or marked "Not sent") ── */
   const deliver = (m: IChatMessage) => {
+    if (m.kind === "voice") return deliverVoice(m);
     const body = m.body || "";
     const clientId = m.client_id || newClientId();
+    const replyId = (m.meta as ITextMeta | null)?.reply_to?.id;
     const fail = () => dispatch(markFailed({ conversationId, clientId }));
     if (socket.connected) {
       socket.timeout(10000).emit(
         "chat:send",
-        { conversation_id: conversationId, body, client_id: clientId },
+        { conversation_id: conversationId, body, client_id: clientId, reply_to: replyId },
         (err: unknown, res?: { ok: boolean; message?: IChatMessage | string }) => {
           if (err || !res?.ok || typeof res.message !== "object") {
             if (res && !res.ok && typeof res.message === "string") toast.error(res.message);
@@ -263,14 +295,75 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
         }
       );
     } else {
-      sendRest({ conversationId, body, client_id: clientId })
+      sendRest({ conversationId, body, client_id: clientId, reply_to: replyId })
         .unwrap()
         .then((res) => res.data && dispatch(upsertMessage({ message: { ...res.data, pending: false, failed: false } })))
         .catch(fail);
     }
   };
 
+  const deliverVoice = (m: IChatMessage) => {
+    const clientId = m.client_id || newClientId();
+    const meta = m.meta as IVoiceMeta | null;
+    const blob = voiceBlobs.current.get(clientId);
+    const fail = (text?: string) => {
+      if (text) toast.error(text);
+      dispatch(markFailed({ conversationId, clientId }));
+    };
+    if (!blob || !meta?.voice) return fail("This recording is no longer available.");
+    const form = new FormData();
+    const ext = blob.type.includes("webm") ? "webm" : blob.type.includes("ogg") ? "ogg" : "m4a";
+    form.append("file", blob, `voice.${ext}`);
+    form.append("duration_ms", String(meta.voice.duration_ms));
+    if (meta.voice.waveform?.length) form.append("waveform", JSON.stringify(meta.voice.waveform));
+    form.append("client_id", clientId);
+    if (meta.reply_to) form.append("reply_to", String(meta.reply_to.id));
+    sendVoiceRest({ conversationId, form })
+      .unwrap()
+      .then((res) => {
+        if (!res.data) return fail();
+        if (meta.voice.local_url) rememberVoice(res.data.id, meta.voice.local_url);
+        voiceBlobs.current.delete(clientId);
+        dispatch(upsertMessage({ message: { ...res.data, pending: false, failed: false } }));
+      })
+      .catch((e: { data?: { message?: string } }) => fail(e?.data?.message || "Voice message not sent."));
+  };
+
+  /* ── editing one of my texts: the composer holds it until saved (shown at once, put back on failure) ── */
+  const startEdit = useCallback((m: IChatMessage) => {
+    setReplyTo(null);
+    setEditing(m);
+    setDraft(m.body || "");
+    window.setTimeout(() => {
+      const el = inputRef.current?.resizableTextArea?.textArea;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    }, 0);
+  }, []);
+
+  const cancelEdit = () => {
+    setEditing(null);
+    setDraft("");
+  };
+
+  const saveEdit = (m: IChatMessage) => {
+    const body = draft.trim();
+    if (!body) return;
+    setEditing(null);
+    setDraft("");
+    if (body === (m.body || "").trim()) return;
+    dispatch(messageEdited({ ...m, body, edited_at: new Date().toISOString() }));
+    editRest({ id: m.id, body })
+      .unwrap()
+      .then((res) => res.data && dispatch(messageEdited(res.data)))
+      .catch((e: { data?: { message?: string } }) => {
+        dispatch(messageEdited(m));
+        toast.error(e?.data?.message || "Couldn't edit the message.");
+      });
+  };
+
   const send = () => {
+    if (editing) return saveEdit(editing);
     const body = draft.trim();
     if (!body || !myId) return;
     const local: IChatMessage = {
@@ -280,7 +373,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
       sender_name: "You",
       kind: "text",
       body,
-      meta: null,
+      meta: replyTo ? { reply_to: replyRefOf(replyTo) } : null,
       client_id: newClientId(),
       created_at: new Date().toISOString(),
       deleted: false,
@@ -289,11 +382,175 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
     stick.current = true;
     dispatch(upsertMessage({ message: local }));
     setDraft("");
+    setReplyTo(null);
     if (typingStop.current) window.clearTimeout(typingStop.current);
     typingSent.current = 0;
     emitTyping(false);
     deliver(local);
   };
+
+  /* ── voice messages: click the mic, talk, send (or throw away) ── */
+  const sendRecording = async () => {
+    const rec = await recorder.stop();
+    if (!rec || !myId) return;
+    if (rec.durationMs < 1000) {
+      toast.info("Too short. Keep talking a little longer.");
+      return;
+    }
+    const clientId = newClientId();
+    voiceBlobs.current.set(clientId, rec.blob);
+    const local: IChatMessage = {
+      id: -Date.now(),
+      conversation_id: conversationId,
+      sender_id: myId,
+      sender_name: "You",
+      kind: "voice",
+      body: null,
+      meta: {
+        voice: { mime: rec.mime, duration_ms: rec.durationMs, size: rec.blob.size, waveform: rec.waveform, local_url: URL.createObjectURL(rec.blob) },
+        ...(replyTo ? { reply_to: replyRefOf(replyTo) } : {}),
+      },
+      client_id: clientId,
+      created_at: new Date().toISOString(),
+      deleted: false,
+      pending: true,
+    };
+    stick.current = true;
+    dispatch(upsertMessage({ message: local }));
+    setReplyTo(null);
+    deliverVoice(local);
+  };
+  const sendRecordingRef = useRef(sendRecording);
+  sendRecordingRef.current = sendRecording;
+  const recorder = useVoiceRecorder(() => void sendRecordingRef.current()); // at 5 minutes it sends itself
+
+  const startRecording = async () => {
+    if (busy) {
+      toast.info("You can't record during a call.");
+      return;
+    }
+    stopVoice();
+    const problem = await recorder.start();
+    if (problem) toast.error(problem);
+  };
+
+  // a recording or a voice message playing doesn't carry over to another chat
+  useEffect(
+    () => () => {
+      recorder.cancel();
+      stopVoice();
+    },
+    [conversationId, recorder.cancel]
+  );
+
+  /* ── replies ── */
+  const startReply = useCallback((m: IChatMessage) => {
+    setReplyTo(m);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  }, []);
+
+  // Shows a message (a quoted, pinned or found one) and highlights it. One that isn't loaded yet is
+  // loaded first, with everything between it and the messages already on screen.
+  const jumpTo = useCallback(
+    async (id: number) => {
+      const find = () => scrollRef.current?.querySelector<HTMLElement>(`#hdchat-m-${id}`) || null;
+      let el = find();
+      if (!el) {
+        const first = messagesRef.current.find((m) => m.id > 0);
+        if (!first || id >= first.id) {
+          toast.info("That message isn't available any more.");
+          return;
+        }
+        const hide = toast.loading("Finding the message…", 0);
+        try {
+          const res = await fetchMessages({ conversationId, beforeId: first.id, fromId: id, limit: 500 }).unwrap();
+          stick.current = false; // stay at the message, not the newest one
+          if (res.data) dispatch(mergeMessages({ conversationId, messages: res.data.messages }));
+        } catch {
+          toast.error("Couldn't load that part of the chat.");
+          return;
+        } finally {
+          hide();
+        }
+        // wait for it to be drawn
+        await new Promise((r) => window.setTimeout(r, 60));
+        el = find();
+        if (!el) {
+          toast.info("That message isn't available any more.");
+          return;
+        }
+      }
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.remove("is-flash");
+      void el.offsetWidth; // restart the highlight
+      el.classList.add("is-flash");
+      const flashed = el;
+      window.setTimeout(() => flashed.classList.remove("is-flash"), 1600);
+    },
+    [conversationId, dispatch, fetchMessages]
+  );
+
+  /* ── pins: up to 3 per chat; anyone in it can pin or unpin ── */
+  const pins: IPin[] = conv?.pins || EMPTY_PINS;
+  const pinnedIds = useMemo(() => new Set(pins.map((p) => p.message_id)), [pins]);
+  const pin = useCallback(
+    (m: IChatMessage | number, pinned: boolean) => {
+      const id = typeof m === "number" ? m : m.id;
+      pinRest({ id, pinned })
+        .unwrap()
+        .then((res) => {
+          if (!res.data) return;
+          const next = res.data.pins;
+          dispatch(
+            chatEndPoint.util.updateQueryData("getChatConversation", conversationId, (draft) => {
+              if (draft.data) draft.data.pins = next;
+            })
+          );
+          if (pinned && pins.length >= 3 && !pins.some((p) => p.message_id === id)) toast.info("Pinned. The oldest pin was removed (3 at most).");
+        })
+        .catch((e: { data?: { message?: string } }) => toast.error(e?.data?.message || (pinned ? "Couldn't pin the message." : "Couldn't unpin the message.")));
+    },
+    [conversationId, dispatch, pinRest, pins]
+  );
+
+  /* ── reactions: shown at once, then confirmed (or put back) ── */
+  const react = useCallback(
+    (m: IChatMessage, emoji: string) => {
+      if (!myId || m.id < 0) return;
+      const before: IReaction[] = m.reactions || [];
+      const next = myReaction(m, myId) === emoji ? null : emoji;
+      const put = (reactions: IReaction[]) => dispatch(setReactions({ conversation_id: conversationId, message_id: m.id, reactions }));
+      put(withMine(before, myId, next));
+      const viaRest = () =>
+        reactRest({ id: m.id, emoji: next })
+          .unwrap()
+          .then((res) => res.data && put(res.data.reactions))
+          .catch((e: { data?: { message?: string } }) => {
+            put(before);
+            toast.error(e?.data?.message || "Couldn't react. Try again.");
+          });
+      if (!socket.connected) return void viaRest();
+      socket.timeout(8000).emit(
+        "chat:react",
+        { message_id: m.id, emoji: next || "" },
+        (err: unknown, res?: { ok: boolean; reactions?: IReaction[]; message?: string }) => {
+          if (!err && res?.ok && res.reactions) return put(res.reactions);
+          if (res && !res.ok) {
+            put(before);
+            toast.error(res.message || "Couldn't react. Try again.");
+            return;
+          }
+          void viaRest();
+        }
+      );
+    },
+    [conversationId, dispatch, myId, reactRest]
+  );
+
+  const nameOf = useCallback(
+    (id: number) => conv?.participants.find((p) => p.id === id)?.name || "Someone",
+    [conv?.participants]
+  );
 
   const retry = (m: IChatMessage) => {
     dispatch(upsertMessage({ message: { ...m, pending: true, failed: false } }));
@@ -397,6 +654,18 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
               </Tooltip>
             </>
           )}
+          <Tooltip title="Search in this chat">
+            <button
+              type="button"
+              className={`hdchat-icon-btn hdchat-round hdchat-soft${searchOpen ? " is-on" : ""}`}
+              onClick={() => setSearchOpen((v) => !v)}
+              disabled={!conv}
+              aria-label="Search in this chat"
+              aria-expanded={searchOpen}
+            >
+              <Search size={18} />
+            </button>
+          </Tooltip>
           <Tooltip title={isGroup ? "Group info" : "Contact info"}>
             <button type="button" className={`hdchat-icon-btn hdchat-round hdchat-soft${infoOpen ? " is-on" : ""}`} onClick={() => setInfoOpen((v) => !v)} aria-label="Chat details" aria-expanded={infoOpen}>
               <Info size={19} />
@@ -405,6 +674,21 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
         </div>
         {windowControls}
       </header>
+
+      {searchOpen && (
+        <SearchPanel
+          conversationId={conversationId}
+          myId={myId}
+          onClose={() => setSearchOpen(false)}
+          onJump={(id) => {
+            setSearchOpen(false);
+            void jumpTo(id);
+          }}
+        />
+      )}
+      {!searchOpen && pins.length > 0 && (
+        <PinnedBar pins={pins} myId={myId} canUnpin={!!conv?.is_member} onJump={(id) => void jumpTo(id)} onUnpin={(id) => pin(id, false)} />
+      )}
 
       <div className="hdchat-scroll" ref={scrollRef} onScroll={onScroll}>
         <div className="hdchat-messages">
@@ -447,7 +731,17 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
                     last={nextNewDay || !next || startsGroup(m, next)}
                     tick={mine ? tickFor(m) : "sent"}
                     onDelete={remove}
+                    onForward={setForwarding}
                     onRetry={retry}
+                    myId={myId}
+                    onReply={startReply}
+                    onReact={react}
+                    onJump={jumpTo}
+                    nameOf={nameOf}
+                    onEdit={conv?.is_member ? startEdit : undefined}
+                    onPin={conv?.is_member && (m.kind === "text" || m.kind === "voice") ? pin : undefined}
+                    pinned={pinnedIds.has(m.id)}
+                    onInfo={isGroup ? setSeenBy : undefined}
                     onCallBack={m.kind === "call" && conv?.is_member && !busy ? () => startCall((m.meta as { media?: "audio" | "video" } | null)?.media === "video" ? "video" : "audio") : undefined}
                   />
                 </React.Fragment>
@@ -475,10 +769,26 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
       {conv && !conv.is_member ? (
         <div className="hdchat-composer is-closed">You're no longer a member of this group.</div>
       ) : (
-        <div className="hdchat-composer">
+        <div className={`hdchat-composer${replyTo || editing ? " has-reply" : ""}`}>
+          {editing ? <EditBar m={editing} onCancel={cancelEdit} /> : replyTo && <ReplyBar m={replyTo} myId={myId} onCancel={() => setReplyTo(null)} />}
+          {recorder.recording ? (
+            <RecordingBar elapsed={recorder.elapsed} live={recorder.live} onCancel={recorder.cancel} onSend={() => void sendRecording()} />
+          ) : (
+          <>
           <Input.TextArea
+            ref={inputRef}
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && editing) {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelEdit();
+              } else if (e.key === "Escape" && replyTo) {
+                e.preventDefault();
+                setReplyTo(null);
+              }
+            }}
             onPressEnter={(e) => {
               if (e.shiftKey || e.nativeEvent.isComposing) return;
               e.preventDefault();
@@ -492,9 +802,23 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
             aria-label="Message"
             className="hdchat-input"
           />
-          <button type="button" className="hdchat-send" onClick={send} disabled={!draft.trim()} aria-label="Send">
-            <Send size={20} strokeWidth={1.8} />
-          </button>
+          {editing ? (
+            <button type="button" className="hdchat-send" onClick={send} disabled={!draft.trim()} aria-label="Save changes">
+              <Check size={21} strokeWidth={2} />
+            </button>
+          ) : draft.trim() || !VOICE_NOTES_ENABLED ? (
+            <button type="button" className="hdchat-send" onClick={send} disabled={!draft.trim()} aria-label="Send">
+              <Send size={20} strokeWidth={1.8} />
+            </button>
+          ) : (
+            <Tooltip title="Record a voice message">
+              <button type="button" className="hdchat-send" onClick={() => void startRecording()} aria-label="Record a voice message">
+                <Mic size={21} strokeWidth={1.8} />
+              </button>
+            </Tooltip>
+          )}
+          </>
+          )}
         </div>
       )}
 
@@ -540,6 +864,9 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
           </div>
         )}
       </Modal>
+
+      <ForwardModal message={forwarding} onClose={() => setForwarding(null)} />
+      <SeenByModal message={seenBy} onClose={() => setSeenBy(null)} />
 
       <ChatInfoPanel
         open={infoOpen}

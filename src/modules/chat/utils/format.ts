@@ -77,13 +77,21 @@ export const previewOf = (c: IConversation, myId: number | null) => {
   return `${who}${m.body || ""}`;
 };
 
+const chatty = (m: IChatMessage) => m.kind === "text" || m.kind === "voice";
+
 /** Whether a message starts a new visual group (different sender or more than 5 minutes apart). */
 export const startsGroup = (prev: IChatMessage | undefined, m: IChatMessage) =>
   !prev ||
-  prev.kind !== "text" ||
-  m.kind !== "text" ||
+  !chatty(prev) ||
+  !chatty(m) ||
   prev.sender_id !== m.sender_id ||
   new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() > 5 * 60000;
+
+/** "1:05" */
+export const clockText = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
 
 export const newClientId = () =>
   `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;

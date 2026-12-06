@@ -1,10 +1,11 @@
-import React from "react";
-import { Dropdown, Tooltip, message as toast } from "antd";
+import React, { useState } from "react";
+import { Dropdown, Popover, Tooltip, message as toast } from "antd";
 import type { MenuProps } from "antd";
-import { Check, CheckCheck, Clock3, MoreVertical, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, Users, Video } from "lucide-react";
-import { ICallMeta, IChatMessage } from "../types/chatTypes";
+import { Check, CheckCheck, Clock3, Forward, MoreVertical, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Pin, Reply, RotateCcw, SmilePlus, Users, Video } from "lucide-react";
+import { ICallMeta, IChatMessage, ISystemMeta } from "../types/chatTypes";
 import { callLabel, durationText, timeOf } from "../utils/format";
 import ChatAvatar from "./ChatAvatar";
+import { QuickReactions, ReactionPill, ReplyQuote, VoicePlayer, myReaction, replyOf } from "./MessageExtras";
 
 export type Tick = "pending" | "sent" | "delivered" | "read" | "failed";
 
@@ -16,9 +17,37 @@ type Props = {
   last: boolean; // ends that run (the time goes under it)
   tick: Tick;
   onDelete: (m: IChatMessage) => void;
+  onForward: (m: IChatMessage) => void;
   onRetry: (m: IChatMessage) => void;
   onCallBack?: () => void;
+  myId: number | null;
+  onReply: (m: IChatMessage) => void;
+  /** sets my reaction; the same emoji again takes it away */
+  onReact: (m: IChatMessage, emoji: string) => void;
+  /** scrolls to the message a reply quotes */
+  onJump: (id: number) => void;
+  nameOf: (id: number) => string;
+  /** change my text (offered for a day after sending) */
+  onEdit?: (m: IChatMessage) => void;
+  /** pin or unpin (not for someone who has left the group) */
+  onPin?: (m: IChatMessage, pinned: boolean) => void;
+  pinned?: boolean;
+  /** who has seen my message (groups) */
+  onInfo?: (m: IChatMessage) => void;
 };
+
+/** How long after sending a text can still be edited (the server checks too). */
+export const EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export const canEditMessage = (m: IChatMessage, myId: number | null) =>
+  m.kind === "text" &&
+  m.sender_id === myId &&
+  m.id > 0 &&
+  !m.deleted &&
+  !m.pending &&
+  !m.failed &&
+  !(m.meta as { forwarded?: boolean } | null)?.forwarded &&
+  Date.now() - new Date(m.created_at).getTime() < EDIT_WINDOW_MS;
 
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g;
 
@@ -44,8 +73,22 @@ const TickIcon: React.FC<{ tick: Tick }> = ({ tick }) => {
   return null;
 };
 
-const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, onDelete, onRetry, onCallBack }) => {
+const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, onDelete, onForward, onRetry, onCallBack, myId, onReply, onReact, onJump, nameOf, onEdit, onPin, pinned = false, onInfo }) => {
+  const [picking, setPicking] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   if (m.kind === "system") {
+    const sys = m.meta as ISystemMeta | null;
+    // "… pinned a message": a click shows that message
+    if (sys?.event === "pinned" && sys.message_id) {
+      const target = sys.message_id;
+      return (
+        <div className="hdchat-system" role="note">
+          <button type="button" className="hdchat-system-link" onClick={() => onJump(target)}>
+            <Pin size={12} aria-hidden="true" /> {m.body}
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="hdchat-system" role="note">
         <span>{m.body}</span>
@@ -88,40 +131,130 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, o
     );
   }
 
+  const forwarded = !m.deleted && !!(m.meta as { forwarded?: boolean } | null)?.forwarded;
+  const isText = m.kind === "text";
+  const live = m.id > 0 && !m.deleted && !m.pending && !m.failed; // can be replied to, reacted to…
+  const reply = replyOf(m);
+  const mineReaction = myReaction(m, myId);
   const menu: MenuProps = {
     items: [
-      ...(m.body ? [{ key: "copy", label: "Copy text" }] : []),
-      ...(mine && m.id > 0 && !m.deleted ? [{ key: "delete", label: "Delete for everyone", danger: true }] : []),
+      ...(live ? [{ key: "reply", label: "Reply" }] : []),
+      ...(onEdit && canEditMessage(m, myId) ? [{ key: "edit", label: "Edit" }] : []),
+      ...(isText && m.body ? [{ key: "copy", label: "Copy text" }] : []),
+      ...(isText && m.body && live ? [{ key: "forward", label: "Forward" }] : []),
+      ...(onPin && live ? [{ key: "pin", label: pinned ? "Unpin" : "Pin" }] : []),
+      ...(onInfo && mine && isGroup && live ? [{ key: "info", label: "Seen by" }] : []),
+      ...(mine && live ? [{ key: "delete", label: "Delete for everyone", danger: true }] : []),
     ],
     onClick: ({ key }) => {
+      if (key === "reply") onReply(m);
+      if (key === "edit") onEdit?.(m);
       if (key === "copy" && m.body) {
         navigator.clipboard?.writeText(m.body).then(() => toast.success("Copied"), () => {});
       }
+      if (key === "forward") onForward(m);
+      if (key === "pin") onPin?.(m, !pinned);
+      if (key === "info") onInfo?.(m);
       if (key === "delete") onDelete(m);
     },
   };
 
   return (
-    <div className={`hdchat-row ${mine ? "is-mine" : "is-theirs"}${first ? " is-first" : ""}${last ? " is-last" : ""}`}>
+    <div
+      id={m.id > 0 ? `hdchat-m-${m.id}` : undefined}
+      className={`hdchat-row ${mine ? "is-mine" : "is-theirs"}${first ? " is-first" : ""}${last ? " is-last" : ""}${m.reactions?.length && !m.deleted ? " has-reactions" : ""}${picking || menuOpen ? " is-picking" : ""}`}
+    >
       <div className="hdchat-stack">
-        <div className={`hdchat-bubble${m.deleted ? " is-deleted" : ""}${m.failed ? " is-failed" : ""}`}>
+        <div
+          className={`hdchat-bubble${m.deleted ? " is-deleted" : ""}${m.failed ? " is-failed" : ""}${m.kind === "voice" && !m.deleted ? " is-voice" : ""}`}
+          onDoubleClick={live ? () => onReact(m, "❤️") : undefined}
+        >
           {!mine && first && (
             <span className="hdchat-bubble-avatar">
               <ChatAvatar name={m.sender_name} userId={m.sender_id} size={30} />
             </span>
           )}
           {isGroup && !mine && first && <div className="hdchat-sender">{m.sender_name}</div>}
-          <div className="hdchat-text">
-            {m.deleted ? <em>{mine ? "You deleted this message" : "This message was deleted"}</em> : <Linkified text={m.body || ""} />}
-          </div>
-          {!m.deleted && !m.pending && !m.failed && (
-            <Dropdown menu={menu} trigger={["click"]} placement={mine ? "bottomRight" : "bottomLeft"}>
-              <button type="button" className="hdchat-bubble-menu" aria-label="Message options">
-                <MoreVertical size={14} />
+          {forwarded && (
+            <div className="hdchat-forwarded">
+              <Forward size={12} aria-hidden="true" /> Forwarded
+            </div>
+          )}
+          {reply && <ReplyQuote reply={reply} myId={myId} onJump={onJump} />}
+          {m.deleted ? (
+            <div className="hdchat-text">
+              <em>{mine ? "You deleted this message" : "This message was deleted"}</em>
+            </div>
+          ) : m.kind === "voice" ? (
+            <VoicePlayer m={m} />
+          ) : (
+            <div className="hdchat-text">
+              <Linkified text={m.body || ""} />
+            </div>
+          )}
+          {!m.deleted && (pinned || m.edited_at) && (
+            <div className="hdchat-flags">
+              {pinned && (
+                <span className="hdchat-flag" title="Pinned">
+                  <Pin size={11} aria-hidden="true" /> Pinned
+                </span>
+              )}
+              {m.edited_at && <span className="hdchat-flag">Edited</span>}
+            </div>
+          )}
+          {live && (
+            <div className="hdchat-actions">
+              <Popover
+                open={picking}
+                onOpenChange={setPicking}
+                trigger="click"
+                placement="top"
+                arrow={false}
+                overlayClassName="hdchat-quick-pop"
+                content={
+                  <QuickReactions
+                    mine={mineReaction}
+                    onPick={(e) => {
+                      setPicking(false);
+                      onReact(m, e);
+                    }}
+                  />
+                }
+              >
+                <button type="button" className="hdchat-act" aria-label="React" title="React">
+                  <SmilePlus size={16} />
+                </button>
+              </Popover>
+              <button type="button" className="hdchat-act" onClick={() => onReply(m)} aria-label="Reply" title="Reply">
+                <Reply size={16} />
               </button>
-            </Dropdown>
+              <Dropdown
+                menu={{ ...menu, onClick: (info) => (setMenuOpen(false), menu.onClick?.(info)) }}
+                open={menuOpen}
+                onOpenChange={setMenuOpen}
+                trigger={["click"]}
+                placement="bottom"
+                dropdownRender={(node) => (
+                  <div className="hdchat-menu-pop">
+                    <QuickReactions
+                      mine={mineReaction}
+                      onPick={(e) => {
+                        setMenuOpen(false);
+                        onReact(m, e);
+                      }}
+                    />
+                    {node}
+                  </div>
+                )}
+              >
+                <button type="button" className="hdchat-act is-more" aria-label="Message options" title="More">
+                  <MoreVertical size={15} />
+                </button>
+              </Dropdown>
+            </div>
           )}
         </div>
+        <ReactionPill m={m} myId={myId} nameOf={nameOf} onReact={onReact} />
         {m.failed ? (
           <Tooltip title="Send again">
             <button type="button" className="hdchat-retry" onClick={() => onRetry(m)}>

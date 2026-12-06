@@ -82,7 +82,7 @@ const DraggableStage = forwardRef<HTMLDivElement, Props>(({ expanded, className,
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const node = el.current;
     if (!node || !canDrag || e.button !== 0) return;
-    if ((e.target as Element).closest("button, a, input, textarea, select, [role='menu']")) return;
+    if ((e.target as Element).closest("button, a, input, textarea, select, [role='menu'], [data-nodrag]")) return;
     e.preventDefault();
     const z = pageZoom();
     const r = node.getBoundingClientRect(); // screen pixels, like the pointer

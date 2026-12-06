@@ -67,6 +67,7 @@ export const api = createApi({
     "chat_conversation",
     "chat_unread",
     "chat_messages",
+    "chat_calls",
     "slaConfig",
     "User",
     "company-document",

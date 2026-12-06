@@ -3,7 +3,11 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { message } from "antd";
 import { callNote, clearCallNote } from "./callNote";
-import { ChevronDown, Maximize2, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, Video, VideoOff } from "lucide-react";
+import { ChevronDown, Hand, Maximize2, MessageSquare, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, Video, VideoOff } from "lucide-react";
+import SignalBars from "./SignalBars";
+import { Quality, useConnectionQualities } from "./callQuality";
+import InCallChat, { useCallChatUnread } from "./InCallChat";
+import { openChatPanel } from "../chat/utils/openChat";
 import HangUpIcon from "./HangUpIcon";
 import DeviceMenu from "./DeviceMenu";
 import { useMicLevel } from "./micLevel";
@@ -13,6 +17,7 @@ import { CallView, useAutoWindow } from "./useCallView";
 import { usePillDrag } from "./usePillDrag";
 import { socket } from "../../hooks/socket";
 import ChatAvatar from "../chat/components/ChatAvatar";
+import { CALL_UPGRADED_EVENT, CallUpgradedDetail } from "./callUpgrade";
 import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
 import {
   DeviceChoice,
@@ -53,7 +58,8 @@ import {
    keeps who is in the call and passes connection details between pairs of members.
    Whoever joins connects to each person already in the call; the others answer. */
 
-type Member = { id: number; name: string };
+// hand: they raised their hand (cleared when they lower it or leave)
+type Member = { id: number; name: string; hand?: boolean };
 
 export type GroupRoom = {
   call_id: string;
@@ -112,6 +118,14 @@ type GroupCallApi = {
   pickDevice: (kind: DeviceKind, deviceId: string) => void;
   /** the microphone in use (the device menu shows its level) */
   micRef: React.MutableRefObject<MediaStream | null>;
+  /** raise or lower my hand (everyone in the call sees it) */
+  toggleHand: () => void;
+  /** how good my connection to each other person is */
+  qualities: Record<number, Quality>;
+  /** the chat panel on the call window, and new messages in the group not seen yet */
+  chatOpen: boolean;
+  toggleChat: () => void;
+  chatUnread: number;
 };
 
 type JoinReply = {
@@ -365,7 +379,14 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
-  const enter = async (event: "gcall:start" | "gcall:join", payload: object, preview: GroupRoom, video = false) => {
+  /** [carry]: a 1:1 call that moved here (keeps its mute and its timer) */
+  const enter = async (
+    event: "gcall:start" | "gcall:join",
+    payload: object,
+    preview: GroupRoom,
+    video = false,
+    carry?: { muted: boolean; since: number | null },
+  ) => {
     const from = stateRef.current.phase;
     if (from !== "idle" && from !== "ended" && from !== "incoming") return;
     if (endTimer.current) window.clearTimeout(endTimer.current);
@@ -387,6 +408,11 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       });
       setState((st) => ({ ...st, muted: true }));
       callNote("Microphone", problem);
+    } else if (carry?.muted) {
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = false;
+      });
+      setState((st) => ({ ...st, muted: true }));
     }
     void noSpeaker().then((none) => none && callNote("Speaker", "No speaker found. Plug in a speaker or headset to hear the call."));
     const withCamera = video && (await startCamera());
@@ -410,9 +436,9 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         phase: "active",
         room,
         me: res.you || null,
-        joinedAt: Date.now(),
+        joinedAt: carry?.since || Date.now(),
         ringing: res.ringing || 0,
-        muted: !!problem, // listening without a microphone
+        muted: !!problem || !!carry?.muted, // listening without a microphone, or muted in the 1:1 call
         camera: !!withCamera,
         view: room.media === "video" || withCamera ? "window" : "pill",
       });
@@ -548,6 +574,30 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const live = state.phase === "active";
+
+  /* ── raised hands: kept on the room's members (the server sends them with every room update) ── */
+  const setHand = (userId: number, raised: boolean) =>
+    setState((s) =>
+      s.room && s.room.members.some((m) => m.id === userId && !!m.hand !== raised)
+        ? { ...s, room: { ...s.room, members: s.room.members.map((m) => (m.id === userId ? { ...m, hand: raised } : m)) } }
+        : s,
+    );
+  const toggleHand = () => {
+    const s = stateRef.current;
+    const callId = callIdRef.current;
+    if (!callId || !s.me || s.phase !== "active") return;
+    const raised = !s.room?.members.find((m) => m.id === s.me?.id)?.hand;
+    setHand(s.me.id, raised);
+    socket.emit("gcall:hand", { call_id: callId, raised });
+  };
+
+  const qualities = useConnectionQualities(() => new Map([...peers.current].map(([id, p]) => [id, p.pc])), live);
+  const [chatOpen, setChatOpen] = useState(false);
+  useEffect(() => {
+    if (!live) setChatOpen(false);
+  }, [live]);
+  const chatUnread = useCallChatUnread(state.room?.conversation_id ?? null, live, chatOpen && state.view === "window");
+
   const anyCamera = state.camera || Object.values(state.remoteCams).some(Boolean);
   const keepChosenView = useAutoWindow(live, anyCamera, state.view, state.room?.media !== "video", (view) => setState((s) => ({ ...s, view })));
   const setView = (view: CallView) => {
@@ -651,6 +701,28 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       message.error("Couldn't use that camera.");
     }
   };
+
+  // a 1:1 call I'm in moved here (people were added): join it straight away
+  const enterRef = useRef(enter);
+  enterRef.current = enter;
+  useEffect(() => {
+    const onUpgraded = (e: Event) => {
+      const d = (e as CustomEvent<CallUpgradedDetail>).detail;
+      const preview: GroupRoom = {
+        call_id: d.callId,
+        conversation_id: d.conversationId,
+        group_name: d.title,
+        media: d.media,
+        started_by: { id: 0, name: "" },
+        started_at: Date.now(),
+        members: [],
+        max: 8,
+      };
+      void enterRef.current("gcall:join", { call_id: d.callId }, preview, d.camera, { muted: d.muted, since: d.since });
+    };
+    window.addEventListener(CALL_UPGRADED_EVENT, onUpgraded);
+    return () => window.removeEventListener(CALL_UPGRADED_EVENT, onUpgraded);
+  }, []);
 
   /* ── Server events ── */
 
@@ -760,6 +832,23 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       cleanup(p.reason !== "no_answer" && s.joinedAt ? `${base} · ${fmtClock(Date.now() - s.joinedAt)}` : base);
     };
 
+    // a link this side offered lost its audio: try new network paths (only the offerer does, so the two
+    // sides never offer at once)
+    const restartLink = async (id: number) => {
+      const peer = peers.current.get(id);
+      // (an unanswered earlier offer, "have-local-offer", may have been lost while the server connection was down)
+      if (!peer || !peer.offerer || (peer.pc.signalingState !== "stable" && peer.pc.signalingState !== "have-local-offer")) return;
+      if (peer.pc.connectionState === "connected" || peer.pc.iceConnectionState === "connected") return;
+      try {
+        setLink(id, "connecting");
+        const offer = await peer.pc.createOffer({ iceRestart: true });
+        await peer.pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
+        signal(id, { type: "offer", sdp: peer.pc.localDescription });
+      } catch {
+        setLink(id, "failed");
+      }
+    };
+
     const onConnect = () => {
       socket.timeout(5000).emit("gcall:rooms", null, (err: unknown, res?: { ok: boolean; rooms: GroupRoom[] }) => {
         if (err || !res?.ok) return;
@@ -774,6 +863,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (err || !res?.ok) return cleanup("Connection lost");
         const room = res.room;
         setState((s) => ({ ...s, notice: null, room: room || s.room }));
+        // the links I offered come back from my side; the others restart theirs on gcall:peer-resumed
+        peers.current.forEach((_peer, id) => void restartLink(id));
       });
     };
 
@@ -785,19 +876,20 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setState((prev) => ({ ...prev, notice: "Reconnecting…" }));
     };
 
-    // someone's connection came back: if this side made the offer and the audio is gone, try new paths
-    const onPeerResumed = async (p: { call_id: string; user_id: number }) => {
+    // someone raised or lowered their hand (my own comes back too)
+    const onHand = (p: { call_id: string; user_id: number; name: string; raised: boolean }) => {
       if (p.call_id !== callIdRef.current) return;
-      const peer = peers.current.get(p.user_id);
-      if (!peer || !peer.offerer || peer.pc.signalingState !== "stable") return;
-      if (peer.pc.connectionState === "connected" || peer.pc.iceConnectionState === "connected") return;
-      try {
-        const offer = await peer.pc.createOffer({ iceRestart: true });
-        await peer.pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
-        signal(p.user_id, { type: "offer", sdp: peer.pc.localDescription });
-      } catch {
-        // the per-person timers mark it as failed
+      setHand(p.user_id, p.raised);
+      if (p.raised && p.user_id !== stateRef.current.me?.id) {
+        // shown under the call bar, and clicks go through it (it sat on the bar's buttons)
+        message.info({ content: `✋ ${p.name} raised their hand`, key: `hand-${p.user_id}`, duration: 4, className: "gcall-toast" });
       }
+    };
+
+    // someone's connection came back: if this side made the offer and the audio is gone, try new paths
+    const onPeerResumed = (p: { call_id: string; user_id: number }) => {
+      if (p.call_id !== callIdRef.current) return;
+      void restartLink(p.user_id);
     };
 
     socket.on("gcall:peer-resumed", onPeerResumed);
@@ -809,6 +901,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     socket.on("gcall:peer-left", onPeerLeft);
     socket.on("gcall:signal", onSignal);
     socket.on("gcall:ended", onEnded);
+    socket.on("gcall:hand", onHand);
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     if (socket.connected) onConnect();
@@ -822,6 +915,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       socket.off("gcall:peer-left", onPeerLeft);
       socket.off("gcall:signal", onSignal);
       socket.off("gcall:ended", onEnded);
+      socket.off("gcall:hand", onHand);
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
     };
@@ -843,10 +937,33 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [cleanup]);
 
   const api = useMemo<GroupCallApi>(
-    () => ({ state, rooms, startGroupCall, join, decline, leave, toggleMute, toggleCamera, toggleExpanded, toggleScreen, setView, streams, preview, screen: screenStream, devices, pickDevice, micRef: localRef }),
+    () => ({
+      state,
+      rooms,
+      startGroupCall,
+      join,
+      decline,
+      leave,
+      toggleMute,
+      toggleCamera,
+      toggleExpanded,
+      toggleScreen,
+      setView,
+      streams,
+      preview,
+      screen: screenStream,
+      devices,
+      pickDevice,
+      micRef: localRef,
+      toggleHand,
+      qualities,
+      chatOpen,
+      toggleChat: () => setChatOpen((v) => !v),
+      chatUnread,
+    }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, rooms, streams, preview, screenStream, devices],
+    [state, rooms, streams, preview, screenStream, devices, qualities, chatOpen, chatUnread],
   );
 
   return (
@@ -937,6 +1054,8 @@ const GroupCallCard: React.FC<{
 
   const miniStatus = state.notice || (others.length ? fmtClock(now - (state.joinedAt || now)) : state.ringing ? "Ringing…" : "Waiting…");
   const visible = state.phase !== "idle";
+  const myHand = !!members.find((m) => m.id === me?.id)?.hand;
+  const hands = members.filter((m) => m.hand).length;
 
   // a new call starts at the top centre again
   const { reset } = drag;
@@ -988,6 +1107,12 @@ const GroupCallCard: React.FC<{
                       )}
                     </span>
                     <span className={`callcard-status${others.length && !state.notice ? " is-live" : ""}`}>{miniStatus}</span>
+                    {hands > 0 && (
+                      <span className="callcard-mini-hand" aria-label={`${hands} raised hand${hands === 1 ? "" : "s"}`}>
+                        ✋{hands > 1 ? hands : ""}
+                      </span>
+                    )}
+                    {api.chatUnread > 0 && <span className="callcard-mini-unread" aria-label={`${api.chatUnread} new messages`}>{api.chatUnread}</span>}
                     {state.screen && <MonitorUp size={14} className="callcard-mini-share" aria-label="Sharing your screen" />}
                     {state.muted && <MicOff size={14} className="callcard-mini-muted" aria-label="Muted" />}
                   </button>
@@ -1012,6 +1137,11 @@ const GroupCallCard: React.FC<{
                       >
                         <i className="gcall-speak" data-speak={m.id} />
                         <ChatAvatar name={m.name} size={34} />
+                        {m.hand && state.phase === "active" && (
+                          <span className="gcall-hand" aria-label={`${m.name} raised their hand`}>
+                            ✋
+                          </span>
+                        )}
                       </motion.span>
                     ))}
                     {stack.length === 0 && (
@@ -1091,6 +1221,30 @@ const GroupCallCard: React.FC<{
                       >
                         {state.muted ? <MicOff size={19} /> : <Mic size={19} />}
                       </button>
+                      <button
+                        type="button"
+                        className={`callcard-btn is-mute${myHand ? " is-hand" : ""}`}
+                        onClick={api.toggleHand}
+                        disabled={!active}
+                        aria-label={myHand ? "Lower your hand" : "Raise your hand"}
+                        aria-pressed={myHand}
+                        title={myHand ? "Lower hand" : "Raise hand"}
+                      >
+                        <Hand size={19} />
+                      </button>
+                      {room && (
+                        <button
+                          type="button"
+                          className="callcard-btn is-mute"
+                          onClick={() => openChatPanel(room.conversation_id)}
+                          disabled={!active}
+                          aria-label={api.chatUnread ? `Chat, ${api.chatUnread} new` : "Chat"}
+                          title="Chat"
+                        >
+                          <MessageSquare size={19} />
+                          {api.chatUnread > 0 && <span className="callcard-badge">{api.chatUnread > 9 ? "9+" : api.chatUnread}</span>}
+                        </button>
+                      )}
                       <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="card" mic={api.micRef} />
                       <button type="button" className="callcard-btn is-decline" onClick={api.leave} aria-label="Leave call">
                         <HangUpIcon />
@@ -1137,6 +1291,11 @@ const GroupCallCard: React.FC<{
                             {m.name}
                             {isMe && <em> (you)</em>}
                           </span>
+                          {m.hand && (
+                            <span className="gcall-row-hand" aria-label="Raised their hand" title="Raised their hand">
+                              ✋
+                            </span>
+                          )}
                           <span className="gcall-row-state">
                             {isMe && state.muted ? (
                               <MicOff size={14} />
@@ -1151,6 +1310,7 @@ const GroupCallCard: React.FC<{
                                 <b />
                               </i>
                             )}
+                            {!isMe && link === "connected" && <SignalBars level={api.qualities[m.id]} className="is-row" />}
                           </span>
                         </motion.div>
                       );
@@ -1228,12 +1388,13 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
   const anyShare = members.some((m) => sharing(m.id));
   const cols = anyShare ? Math.min(Math.max(members.length - 1, 1), 4) : members.length <= 1 ? 1 : members.length <= 4 ? 2 : 3;
   const odd = !anyShare && cols === 2 && members.length % 2 === 1;
+  const myHand = !!members.find((m) => m.id === me?.id)?.hand;
 
   return (
     <DraggableStage
       ref={rootRef}
       expanded={state.expanded}
-      className={`vstage gstage${state.expanded ? " is-full" : ""}`}
+      className={`vstage gstage${state.expanded ? " is-full" : ""}${api.chatOpen && room ? " has-chat" : ""}`}
       ariaLabel={`Group ${room?.media === "video" ? "video " : ""}call in ${room?.group_name || "group"}`}
     >
       <div className={`gstage-grid${odd ? " is-odd" : ""}${anyShare ? " has-screen" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
@@ -1244,7 +1405,7 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
           const camOn = mine ? state.camera || shares : !!state.remoteCams[m.id] && !!stream && stream.getVideoTracks().length > 0;
           const link = mine ? "connected" : state.links[m.id] || "connecting";
           return (
-            <div key={m.id} className={`gstage-tile is-${link}${shares && camOn ? " is-screen" : ""}`} data-tile={m.id}>
+            <div key={m.id} className={`gstage-tile is-${link}${shares && camOn ? " is-screen" : ""}${m.hand ? " has-hand" : ""}`} data-tile={m.id}>
               {camOn ? (
                 <TileVideo stream={stream} mirror={mine && !shares} />
               ) : (
@@ -1252,12 +1413,18 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
                   <ChatAvatar name={m.name} size={state.expanded ? 96 : 64} />
                 </div>
               )}
+              {m.hand && (
+                <span className="gstage-hand" aria-label={`${mine ? "You" : m.name} raised ${mine ? "your" : "their"} hand`}>
+                  ✋
+                </span>
+              )}
               <span className="gstage-label">
                 {shares && <MonitorUp size={12} />}
                 {mine ? (shares ? "Your screen" : "You") : shares ? `${m.name}'s screen` : m.name}
                 {mine && state.muted && <MicOff size={12} />}
                 {!mine && link === "connecting" && " · connecting…"}
                 {!mine && link === "failed" && " · can't connect"}
+                {!mine && link === "connected" && <SignalBars level={api.qualities[m.id]} />}
               </span>
             </div>
           );
@@ -1272,6 +1439,7 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
         <div className="vstage-name">{room?.group_name || "Group call"}</div>
         <div className={`vstage-status${others.length && !state.notice ? " is-live" : ""}`}>{status}</div>
       </div>
+      {api.chatOpen && room && <InCallChat conversationId={room.conversation_id} title={room.group_name || "Group"} onClose={api.toggleChat} />}
       {(state.screen || presenter) && (
         <div className={`vstage-chip${state.screen ? " is-me" : ""}`} role="status">
           <MonitorUp size={14} />
@@ -1321,6 +1489,28 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
             {state.screen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
           </button>
         )}
+        <button
+          type="button"
+          className={`vstage-btn${myHand ? " is-hand" : ""}`}
+          onClick={api.toggleHand}
+          aria-label={myHand ? "Lower your hand" : "Raise your hand"}
+          aria-pressed={myHand}
+          data-tip={myHand ? "Lower hand" : "Raise hand"}
+        >
+          <Hand size={20} />
+        </button>
+        <button
+          type="button"
+          className={`vstage-btn${api.chatOpen ? " is-active" : ""}`}
+          onClick={api.toggleChat}
+          disabled={!room}
+          aria-label={api.chatOpen ? "Hide chat" : api.chatUnread ? `Chat, ${api.chatUnread} new` : "Chat"}
+          aria-pressed={api.chatOpen}
+          data-tip={api.chatOpen ? "Hide chat" : "Chat"}
+        >
+          <MessageSquare size={20} />
+          {api.chatUnread > 0 && !api.chatOpen && <span className="vstage-badge">{api.chatUnread > 9 ? "9+" : api.chatUnread}</span>}
+        </button>
         <span className="vstage-sep" aria-hidden="true" />
         <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" mic={api.micRef} />
         <button

@@ -10,6 +10,7 @@ import ChatAvatar from "./components/ChatAvatar";
 import ChatHead from "./components/ChatHead";
 import { WindowActions } from "./components/WindowControls";
 import ChatPage from "./pages/ChatPage";
+import { OPEN_CHAT_EVENT, openChatPanel } from "./utils/openChat";
 import "./chatPanel.css";
 
 /* The messenger inside the app: a round button in the same glass style as the AI Assistant capsule,
@@ -24,11 +25,9 @@ import "./chatPanel.css";
    window's ✕ (a click outside or Esc only hides the window). Expanded, the window fills the page. Closing it (✕, the round button, Esc, or a click
    anywhere outside the window) shuts it. */
 
-const OPEN_EVENT = "hdchat:open";
+const OPEN_EVENT = OPEN_CHAT_EVENT;
 
-/** Opens the in-app messenger, optionally on a given chat. */
-export const openChatPanel = (conversationId?: number) =>
-  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { conversationId } }));
+export { openChatPanel };
 
 type Preview = { message: IChatMessage; at: number };
 type Mode = "closed" | "open" | "minimized";

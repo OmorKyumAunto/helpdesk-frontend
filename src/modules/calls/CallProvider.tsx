@@ -3,7 +3,11 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { message } from "antd";
 import { callNote, clearCallNote } from "./callNote";
-import { Maximize2, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, Video, VideoOff } from "lucide-react";
+import { Maximize2, MessageSquare, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, UserPlus, Video, VideoOff } from "lucide-react";
+import SignalBars from "./SignalBars";
+import { Quality, useConnectionQuality } from "./callQuality";
+import InCallChat, { useCallChatUnread } from "./InCallChat";
+import { openChatPanel } from "../chat/utils/openChat";
 import HangUpIcon from "./HangUpIcon";
 import DeviceMenu from "./DeviceMenu";
 import DraggableStage from "./DraggableStage";
@@ -46,6 +50,8 @@ import {
   videoTransceiver,
 } from "./callMedia";
 import { GroupCallProvider } from "./GroupCallProvider";
+import AddPeopleModal from "./AddPeopleModal";
+import { CALL_UPGRADED_EVENT, CallUpgradedDetail } from "./callUpgrade";
 import "./CallOverlay.css";
 
 /* One-to-one voice and video calls (WebRTC), ported from Amar Kotha. The audio and video go directly
@@ -98,7 +104,17 @@ type CallApi = {
   pickDevice: (kind: DeviceKind, deviceId: string) => void;
   /** the microphone in use (the device menu shows its level) */
   micRef: React.MutableRefObject<MediaStream | null>;
+  /** choose people to add: the call carries on as a group call */
+  openAddPeople: () => void;
+  /** how good the connection is (null until the first reading) */
+  quality: Quality | null;
+  /** the chat panel on the call window, and new messages in the call's chat not seen yet */
+  chatOpen: boolean;
+  toggleChat: () => void;
+  chatUnread: number;
 };
+
+const GROUP_CALL_MAX = 8;
 
 const IDLE: CallState = {
   phase: "idle",
@@ -150,6 +166,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [devices, setDevices] = useState<DeviceChoice>(preferredDevices);
+  const [addingPeople, setAddingPeople] = useState(false);
   const pendingIce = useRef<RTCIceCandidateInit[]>([]);
   const remoteAudio = useRef<HTMLAudioElement | null>(null);
   const levelRef = useRef(0); // remote voice level 0..1, drives the speaking ring
@@ -377,7 +394,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   /** New network paths on the same call (the caller offers again; the other side answers as usual). */
   const restartIce = async () => {
     const pc = pcRef.current;
-    if (!pc || roleRef.current !== "caller" || pc.signalingState !== "stable") return;
+    // "have-local-offer": an earlier offer got no answer (it was sent while the server connection was
+    // down and the server dropped it), so offer again rather than wait for it forever
+    if (!pc || roleRef.current !== "caller" || (pc.signalingState !== "stable" && pc.signalingState !== "have-local-offer")) return;
     try {
       const offer = await pc.createOffer({ iceRestart: true });
       await pc.setLocalDescription(tuneOpus(offer));
@@ -826,6 +845,24 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (p.call_id === callIdRef.current && stateRef.current.phase === "incoming") cleanup(null);
     };
 
+    // people were added: this call carries on as a group call (call:ended follows, for older versions)
+    const onUpgraded = (p: { call_id: string; group_call_id: string; conversation_id: number; media: Media; group_name: string }) => {
+      if (p.call_id !== callIdRef.current) return;
+      const s = stateRef.current;
+      setAddingPeople(false);
+      cleanup(null, false);
+      const detail: CallUpgradedDetail = {
+        callId: p.group_call_id,
+        conversationId: p.conversation_id,
+        title: p.group_name,
+        media: p.media,
+        muted: s.muted,
+        camera: s.camera,
+        since: s.startedAt,
+      };
+      window.dispatchEvent(new CustomEvent(CALL_UPGRADED_EVENT, { detail }));
+    };
+
     // The media keeps flowing when only the live connection drops, so the call waits for it to come
     // back (the server holds the call for 20 seconds) instead of ending at once.
     const onDisconnect = () => {
@@ -864,6 +901,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     socket.on("call:signal", onSignal);
     socket.on("call:ended", onEnded);
     socket.on("call:handled", onHandled);
+    socket.on("call:upgraded", onUpgraded);
     socket.on("call:peer-reconnecting", onPeerReconnecting);
     socket.on("call:peer-resumed", onPeerResumed);
     socket.on("disconnect", onDisconnect);
@@ -875,6 +913,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       socket.off("call:signal", onSignal);
       socket.off("call:ended", onEnded);
       socket.off("call:handled", onHandled);
+      socket.off("call:upgraded", onUpgraded);
       socket.off("call:peer-reconnecting", onPeerReconnecting);
       socket.off("call:peer-resumed", onPeerResumed);
       socket.off("disconnect", onDisconnect);
@@ -897,11 +936,53 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [cleanup]);
 
+  /** Asks the server to add [ids]: resolves to a message for the person when it can't. */
+  const addPeople = (ids: number[]) =>
+    new Promise<string | null>((resolve) => {
+      const callId = callIdRef.current;
+      if (!callId || stateRef.current.phase !== "active") return resolve("This call has ended.");
+      socket.timeout(12000).emit("call:add", { call_id: callId, user_ids: ids }, (err: unknown, res?: { ok: boolean; message?: string }) => {
+        if (err) return resolve("Couldn't add people. Check your connection and try again.");
+        resolve(res?.ok ? null : res?.message || "Couldn't add people to the call.");
+      });
+    });
+
+  const [chatOpen, setChatOpen] = useState(false);
+  // the picker and the chat panel close when the call ends
+  useEffect(() => {
+    if (state.phase !== "active") {
+      setAddingPeople(false);
+      setChatOpen(false);
+    }
+  }, [state.phase]);
+
+  const quality = useConnectionQuality(() => pcRef.current, state.phase === "active");
+  const chatUnread = useCallChatUnread(state.conversationId, state.phase === "active", chatOpen && live && state.view === "window");
+
   const api = useMemo<CallApi>(
-    () => ({ state, startCall, accept, decline, hangUp, toggleMute, toggleCamera, toggleExpanded, toggleScreen, setView, devices, pickDevice, micRef: localRef }),
+    () => ({
+      state,
+      startCall,
+      accept,
+      decline,
+      hangUp,
+      toggleMute,
+      toggleCamera,
+      toggleExpanded,
+      toggleScreen,
+      setView,
+      devices,
+      pickDevice,
+      micRef: localRef,
+      openAddPeople: () => setAddingPeople(true),
+      quality,
+      chatOpen,
+      toggleChat: () => setChatOpen((v) => !v),
+      chatUnread,
+    }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, devices],
+    [state, devices, quality, chatOpen, chatUnread],
   );
 
   // ringing and "call ended" always use the pill
@@ -921,6 +1002,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       )}
       <RemoteConsent rc={rc} screen={screenInfo} sharing={state.screen} shareEntireScreen={() => void shareEntireScreen()} />
       <RemoteChip rc={rc} />
+      <AddPeopleModal
+        open={addingPeople}
+        exclude={state.peer ? [state.peer.id] : []}
+        room={GROUP_CALL_MAX - 2}
+        onClose={() => setAddingPeople(false)}
+        onAdd={addPeople}
+      />
     </CallContext.Provider>
   );
 };
@@ -1023,6 +1111,8 @@ const CallCard: React.FC<{
                     <ChatAvatar name={state.peer?.name} size={32} />
                   </span>
                   <span className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</span>
+                  {state.phase === "active" && <SignalBars level={api.quality} />}
+                  {api.chatUnread > 0 && <span className="callcard-mini-unread" aria-label={`${api.chatUnread} new messages`}>{api.chatUnread}</span>}
                   {state.screen && <MonitorUp size={14} className="callcard-mini-share" aria-label="Sharing your screen" />}
                   {state.muted && <MicOff size={14} className="callcard-mini-muted" aria-label="Muted" />}
                 </button>
@@ -1045,8 +1135,11 @@ const CallCard: React.FC<{
               </span>
               <div className="callcard-text">
                 <div className="callcard-name">{state.peer?.name || "Call"}</div>
-                <div className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>
-                  {state.screen && state.phase === "active" && !state.reconnecting ? `Sharing screen · ${status}` : status}
+                <div className="callcard-statusline">
+                  <div className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>
+                    {state.screen && state.phase === "active" && !state.reconnecting ? `Sharing screen · ${status}` : status}
+                  </div>
+                  {state.phase === "active" && <SignalBars level={api.quality} />}
                 </div>
               </div>
             </div>
@@ -1098,6 +1191,23 @@ const CallCard: React.FC<{
                     >
                       {state.muted ? <MicOff size={19} /> : <Mic size={19} />}
                     </button>
+                    {state.phase === "active" && (
+                      <button type="button" className="callcard-btn is-mute" onClick={api.openAddPeople} aria-label="Add people" title="Add people">
+                        <UserPlus size={19} />
+                      </button>
+                    )}
+                    {state.phase === "active" && state.conversationId && (
+                      <button
+                        type="button"
+                        className="callcard-btn is-mute"
+                        onClick={() => state.conversationId && openChatPanel(state.conversationId)}
+                        aria-label={api.chatUnread ? `Chat, ${api.chatUnread} new` : "Chat"}
+                        title="Chat"
+                      >
+                        <MessageSquare size={19} />
+                        {api.chatUnread > 0 && <span className="callcard-badge">{api.chatUnread > 9 ? "9+" : api.chatUnread}</span>}
+                      </button>
+                    )}
                     <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="card" mic={api.micRef} />
                     <button type="button" className="callcard-btn is-decline" onClick={api.hangUp} aria-label="Hang up">
                       <HangUpIcon />
@@ -1172,7 +1282,7 @@ const VideoStage: React.FC<{
   return (
     <DraggableStage
       expanded={state.expanded}
-      className={`vstage${state.expanded ? " is-full" : ""}`}
+      className={`vstage${state.expanded ? " is-full" : ""}${api.chatOpen && state.phase === "active" ? " has-chat" : ""}`}
       ariaLabel={`${state.media === "video" ? "Video" : "Voice"} call with ${state.peer?.name || "user"}`}
     >
       {theirVideo ? (
@@ -1194,8 +1304,14 @@ const VideoStage: React.FC<{
       </div>
       <div className="vstage-top">
         <div className="vstage-name">{state.peer?.name || (state.media === "video" ? "Video call" : "Voice call")}</div>
-        <div className={`vstage-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</div>
+        <div className="vstage-statusline">
+          <div className={`vstage-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</div>
+          {state.phase === "active" && <SignalBars level={api.quality} />}
+        </div>
       </div>
+      {api.chatOpen && state.phase === "active" && state.conversationId && (
+        <InCallChat conversationId={state.conversationId} title={state.peer?.name || "Chat"} onClose={api.toggleChat} />
+      )}
       {state.screen && screen ? (
         <VideoEl stream={screen} className="vstage-local is-screen" />
       ) : (
@@ -1253,6 +1369,28 @@ const VideoStage: React.FC<{
           </button>
         )}
         <RequestControlButton rc={rc} available={!!theirScreen} />
+        <button
+          type="button"
+          className="vstage-btn"
+          onClick={api.openAddPeople}
+          disabled={state.phase !== "active"}
+          aria-label="Add people"
+          data-tip="Add people"
+        >
+          <UserPlus size={20} />
+        </button>
+        <button
+          type="button"
+          className={`vstage-btn${api.chatOpen ? " is-active" : ""}`}
+          onClick={api.toggleChat}
+          disabled={state.phase !== "active" || !state.conversationId}
+          aria-label={api.chatOpen ? "Hide chat" : api.chatUnread ? `Chat, ${api.chatUnread} new` : "Chat"}
+          aria-pressed={api.chatOpen}
+          data-tip={api.chatOpen ? "Hide chat" : "Chat"}
+        >
+          <MessageSquare size={20} />
+          {api.chatUnread > 0 && !api.chatOpen && <span className="vstage-badge">{api.chatUnread > 9 ? "9+" : api.chatUnread}</span>}
+        </button>
         <span className="vstage-sep" aria-hidden="true" />
         <DeviceMenu current={api.devices} onPick={api.pickDevice} variant="stage" mic={api.micRef} />
         <button

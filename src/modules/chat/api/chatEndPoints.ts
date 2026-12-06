@@ -1,11 +1,15 @@
 import { api } from "../../../app/api/api";
 import { HTTPResponse } from "../../../app/types/commonTypes";
 import {
+  ICallHistoryItem,
   IChatMessage,
   IChatPerson,
   IConversation,
   IConversationDetails,
+  IMessageReceipts,
   IMessagesPage,
+  IPin,
+  IReaction,
   IReceipt,
   IUnreadCount,
 } from "../types/chatTypes";
@@ -50,20 +54,78 @@ export const chatEndPoint = api.injectEndpoints({
       keepUnusedDataFor: 30,
     }),
 
+    // fromId: everything from that message up to beforeId (to jump to a pinned or found message)
     getChatMessages: build.query<
       HTTPResponse<IMessagesPage>,
-      { conversationId: number; beforeId?: number; afterId?: number; limit?: number }
+      { conversationId: number; beforeId?: number; afterId?: number; fromId?: number; limit?: number }
     >({
-      query: ({ conversationId, beforeId, afterId, limit = 30 }) => ({
+      query: ({ conversationId, beforeId, afterId, fromId, limit = 30 }) => ({
         url: `/chat/conversations/${conversationId}/messages`,
-        params: { limit, ...(beforeId ? { before_id: beforeId } : {}), ...(afterId ? { after_id: afterId } : {}) },
+        params: {
+          limit,
+          ...(beforeId ? { before_id: beforeId } : {}),
+          ...(afterId ? { after_id: afterId } : {}),
+          ...(fromId ? { from_id: fromId } : {}),
+        },
       }),
       keepUnusedDataFor: 0,
     }),
 
-    sendChatMessage: build.mutation<HTTPResponse<IChatMessage>, { conversationId: number; body: string; client_id?: string }>({
+    // texts in one chat containing q (newest first)
+    searchChatMessages: build.query<HTTPResponse<IMessagesPage>, { conversationId: number; q: string; beforeId?: number }>({
+      query: ({ conversationId, q, beforeId }) => ({
+        url: `/chat/conversations/${conversationId}/search`,
+        params: { q, limit: 30, ...(beforeId ? { before_id: beforeId } : {}) },
+      }),
+      keepUnusedDataFor: 0,
+    }),
+
+    // who has read / received one of my messages
+    getChatReceipts: build.query<HTTPResponse<IMessageReceipts>, number>({
+      query: (id) => ({ url: `/chat/messages/${id}/receipts` }),
+      keepUnusedDataFor: 0,
+    }),
+
+    // my calls, newest first (filter "missed" for the ones I missed); beforeId for older ones
+    getCallHistory: build.query<HTTPResponse<{ items: ICallHistoryItem[]; has_more: boolean }>, { filter?: "missed"; beforeId?: number }>({
+      query: ({ filter, beforeId }) => ({
+        url: "/chat/calls",
+        params: { limit: 30, ...(filter ? { filter } : {}), ...(beforeId ? { before_id: beforeId } : {}) },
+      }),
+      providesTags: ["chat_calls"],
+    }),
+
+    // my own text, within a day of sending it
+    editChatMessage: build.mutation<HTTPResponse<IChatMessage>, { id: number; body: string }>({
+      query: ({ id, body }) => ({ url: `/chat/messages/${id}`, method: "PUT", body: { body } }),
+      invalidatesTags: inboxTags,
+    }),
+
+    // pin (up to 3 per chat, the oldest goes) or unpin
+    pinChatMessage: build.mutation<HTTPResponse<{ conversation_id: number; pins: IPin[] }>, { id: number; pinned: boolean }>({
+      query: ({ id, pinned }) => ({ url: `/chat/messages/${id}/pin`, method: pinned ? "PUT" : "DELETE" }),
+    }),
+
+    // forward_of: the id of the message being forwarded (the server copies its text and marks it "Forwarded");
+    // reply_to: the id of the message this one answers
+    sendChatMessage: build.mutation<
+      HTTPResponse<IChatMessage>,
+      { conversationId: number; body: string; client_id?: string; forward_of?: number; reply_to?: number }
+    >({
       query: ({ conversationId, ...body }) => ({ url: `/chat/conversations/${conversationId}/messages`, method: "POST", body }),
       invalidatesTags: inboxTags,
+    }),
+
+    // a recorded voice message: the recording in "file", with duration_ms, waveform, client_id and reply_to
+    sendChatVoice: build.mutation<HTTPResponse<IChatMessage>, { conversationId: number; form: FormData }>({
+      query: ({ conversationId, form }) => ({ url: `/chat/conversations/${conversationId}/voice`, method: "POST", body: form }),
+      invalidatesTags: inboxTags,
+    }),
+
+    // my reaction: an emoji sets or replaces it, null takes it away
+    reactChatMessage: build.mutation<HTTPResponse<{ message_id: number; reactions: IReaction[] }>, { id: number; emoji: string | null }>({
+      query: ({ id, emoji }) =>
+        emoji ? { url: `/chat/messages/${id}/reaction`, method: "PUT", body: { emoji } } : { url: `/chat/messages/${id}/reaction`, method: "DELETE" },
     }),
 
     openDirectChat: build.mutation<HTTPResponse<IConversationDetails>, number>({
@@ -138,7 +200,15 @@ export const {
   useGetChatConversationQuery,
   useLazyGetChatContactsQuery,
   useLazyGetChatMessagesQuery,
+  useLazySearchChatMessagesQuery,
+  useGetChatReceiptsQuery,
+  useGetCallHistoryQuery,
+  useLazyGetCallHistoryQuery,
+  useEditChatMessageMutation,
+  usePinChatMessageMutation,
   useSendChatMessageMutation,
+  useSendChatVoiceMutation,
+  useReactChatMessageMutation,
   useOpenDirectChatMutation,
   useCreateChatGroupMutation,
   useRenameChatGroupMutation,

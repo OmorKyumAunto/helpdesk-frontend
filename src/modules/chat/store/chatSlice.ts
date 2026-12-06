@@ -1,5 +1,5 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
-import { IChatMessage, IParticipant, IReceipt } from "../types/chatTypes";
+import { IChatMessage, IParticipant, IReaction, IReceipt, ITextMeta } from "../types/chatTypes";
 
 /* Live chat state: messages of the chats opened in this tab, who is typing, who is online,
    and how far each member has read (for the ticks under my messages). */
@@ -64,6 +64,25 @@ const chatSlice = createSlice({
       s.messagesByConv[conversationId] = sortById([...messages.filter((m) => !known.has(m.id)), ...current]);
       s.hasMoreByConv[conversationId] = hasMore;
     },
+    /** Adds messages that aren't loaded yet (a gap loaded to reach a pinned or found message). */
+    mergeMessages: (s, a: PayloadAction<{ conversationId: number; messages: IChatMessage[] }>) => {
+      const { conversationId, messages } = a.payload;
+      const current = s.messagesByConv[conversationId] || [];
+      const known = new Set(current.map((m) => m.id));
+      s.messagesByConv[conversationId] = sortById([...current, ...messages.filter((m) => !known.has(m.id))]);
+    },
+    /** A text was edited: its new words, and the quotes of it in replies. */
+    messageEdited: (s, a: PayloadAction<IChatMessage>) => {
+      const edited = a.payload;
+      const list = s.messagesByConv[edited.conversation_id];
+      if (!list) return;
+      const i = list.findIndex((m) => m.id === edited.id);
+      if (i >= 0) list[i] = { ...list[i], body: edited.body, meta: edited.meta, edited_at: edited.edited_at };
+      list.forEach((x) => {
+        const reply = (x.meta as ITextMeta | null)?.reply_to;
+        if (reply && reply.id === edited.id && !reply.deleted) reply.text = (edited.body || "").slice(0, 160);
+      });
+    },
     /** Adds or replaces a message (matched by id, or by client_id for my own unconfirmed ones). */
     upsertMessage: (s, a: PayloadAction<{ message: IChatMessage; onlyIfLoaded?: boolean }>) => {
       const { message, onlyIfLoaded } = a.payload;
@@ -92,11 +111,27 @@ const chatSlice = createSlice({
       if (list) s.messagesByConv[a.payload.conversationId] = list.filter((m) => m.client_id !== a.payload.clientId || m.id > 0);
     },
     messageDeleted: (s, a: PayloadAction<{ conversation_id: number; message_id: number }>) => {
-      const m = (s.messagesByConv[a.payload.conversation_id] || []).find((x) => x.id === a.payload.message_id);
+      const list = s.messagesByConv[a.payload.conversation_id] || [];
+      const m = list.find((x) => x.id === a.payload.message_id);
       if (m) {
         m.deleted = true;
         m.body = null;
+        m.meta = null;
+        m.reactions = [];
       }
+      // replies quoting it now say it was deleted (the server cleared their copies too)
+      list.forEach((x) => {
+        const reply = (x.meta as ITextMeta | null)?.reply_to;
+        if (reply && reply.id === a.payload.message_id) {
+          reply.text = "";
+          reply.deleted = true;
+        }
+      });
+    },
+    /** a message's reactions, as the server (or my own tap, at once) has them */
+    setReactions: (s, a: PayloadAction<{ conversation_id: number; message_id: number; reactions: IReaction[] }>) => {
+      const m = (s.messagesByConv[a.payload.conversation_id] || []).find((x) => x.id === a.payload.message_id);
+      if (m) m.reactions = a.payload.reactions;
     },
     forgetConversation: (s, a: PayloadAction<number>) => {
       delete s.messagesByConv[a.payload];
@@ -165,10 +200,13 @@ export const {
   setActiveConversation,
   seedMessages,
   prependMessages,
+  mergeMessages,
+  messageEdited,
   upsertMessage,
   markFailed,
   removeLocalMessage,
   messageDeleted,
+  setReactions,
   forgetConversation,
   setTyping,
   clearTypingFor,

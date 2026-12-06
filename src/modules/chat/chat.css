@@ -1,4 +1,4 @@
-/* DBL Helpdesk messenger.
+/* DBL Connect messenger.
    Wide (desktop): soft mint canvas, the search and the chat list in their own white cards, the open
    chat on the right with a light mint thread: their messages in black bubbles, mine in white, the
    time under each run, a white pill composer with a black round send button.
@@ -10,7 +10,10 @@
 @import url("https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap");
 
 .hdchat,
-.hdchat-modal {
+.hdchat-modal,
+.hdchat-quick-pop,
+.hdchat-react-pop,
+.hdchat-menu-pop {
   --hd-font: "Outfit", "Segoe UI", system-ui, -apple-system, sans-serif;
   --hd-ink: #121417;
   --hd-text: #1d2127;
@@ -350,6 +353,11 @@
 .hdchat-bubble.is-failed { opacity: 0.7; }
 .hdchat-sender { font-size: 12px; font-weight: 500; color: #a9b0b8; margin-bottom: 2px; }
 .hdchat-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+/* "Forwarded", above the text of a message that came from another chat */
+.hdchat-forwarded {
+  display: flex; align-items: center; gap: 4px; margin-bottom: 2px;
+  font-size: 11.5px; font-style: italic; opacity: 0.62;
+}
 .hdchat-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .hdchat-meta {
   display: inline-flex; align-items: center; gap: 4px;
@@ -358,16 +366,6 @@
 }
 .hdchat-meta svg { color: var(--hd-text-3); }
 .hdchat-meta .is-read { color: var(--hd-green); }
-.hdchat-bubble-menu {
-  position: absolute; top: 50%; right: -32px; transform: translateY(-50%);
-  width: 26px; height: 26px; border-radius: 50%; border: 0;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; color: var(--hd-text-3) !important; cursor: pointer; opacity: 0;
-  transition: opacity 0.12s, background 0.12s;
-}
-.hdchat-bubble-menu:hover { background: #dfe8e3; color: var(--hd-ink) !important; }
-.hdchat-row.is-mine .hdchat-bubble-menu { right: auto; left: -32px; }
-.hdchat-bubble:hover .hdchat-bubble-menu, .hdchat-bubble-menu:focus-visible, .hdchat-bubble-menu[aria-expanded="true"] { opacity: 1; }
 .hdchat-retry {
   border: 0; background: transparent; color: var(--hd-red); font-size: 12px; font-weight: 500;
   display: inline-flex; align-items: center; gap: 4px; cursor: pointer; margin-top: 5px;
@@ -484,6 +482,17 @@
 }
 .hdchat-member { cursor: default; }
 .hdchat-person + .hdchat-person { margin-top: 2px; }
+/* the forward dialog: the message being sent on, and the headings of its two lists */
+.hdchat-forward-quote {
+  margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid #cfd6d2; border-radius: 4px 10px 10px 4px;
+  background: #f3f5f4; color: var(--hd-text-2, #4a5058); font-size: 13.5px; line-height: 1.4;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.hdchat-picker-label {
+  padding: 8px 12px 4px; font-size: 11.5px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--hd-text-3);
+}
 .hdchat-person:hover { background: #f4f7f5; }
 .hdchat-person.is-chosen { background: #ebf3ee; }
 .hdchat-person-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
@@ -696,7 +705,6 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
   .hdchat-stack, .hdchat-call { max-width: 84%; }
   .hdchat-call { background: #f6f7f8; box-shadow: none; }
   .hdchat-day span { background: #f1f2f4; }
-  .hdchat-bubble-menu { opacity: 0.55; }
   .hdchat-composer { margin: 0; padding: 10px 12px 14px; background: #fff; border-radius: 0; }
   .hdchat-composer textarea.ant-input { background: #f1f2f4 !important; min-height: 50px !important; padding: 13px 20px !important; }
   .hdchat-send { width: 50px; height: 50px; }
@@ -748,3 +756,325 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 /* on the chat's mint background: their bubbles shimmer white like real ones, mine a soft grey */
 .hd-skel-thread .hd-skel { background: linear-gradient(90deg, #ffffff 0%, #f1f6f3 40%, #ffffff 80%); background-size: 300% 100%; }
 .hd-skel-thread .hd-skel-msg.is-mine .hd-skel-bubble { background: linear-gradient(90deg, #dde4e0 0%, #e9eeeb 40%, #dde4e0 80%); background-size: 300% 100%; }
+
+/* ── replies, reactions and voice messages ── */
+.hdchat-emoji, .hdchat-quick-pop, .hdchat-react-pop .hdchat-emoji {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; line-height: 1;
+}
+
+/* beside a bubble on hover: react, reply, more */
+.hdchat-actions {
+  position: absolute; top: 50%; left: calc(100% + 8px); transform: translateY(-50%); z-index: 3;
+  display: flex; gap: 2px; padding: 3px;
+  border-radius: 999px; background: #fff;
+  box-shadow: 0 4px 14px rgba(18, 20, 23, 0.1), 0 0 0 1px rgba(18, 20, 23, 0.04);
+  opacity: 0; pointer-events: none; transition: opacity 0.12s;
+}
+.hdchat-row.is-mine .hdchat-actions { left: auto; right: calc(100% + 8px); }
+.hdchat-row:hover .hdchat-actions, .hdchat-row.is-picking .hdchat-actions, .hdchat-actions:focus-within { opacity: 1; pointer-events: auto; }
+.hdchat .hdchat-act {
+  width: 30px; height: 30px; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--hd-text-2); cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.hdchat .hdchat-act:hover { background: #eef3f0; color: var(--hd-ink); }
+.hdchat .hdchat-act:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 1px; }
+
+/* the six quick reactions (in their own pop-up, and on top of the message menu) */
+.hdchat-quick { display: flex; gap: 2px; }
+.hdchat-quick-btn, .hdchat .hdchat-quick-btn {
+  width: 38px; height: 38px; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; font-size: 22px; cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.3, 1.6, 0.5, 1), background 0.12s;
+}
+.hdchat-quick-btn:hover, .hdchat .hdchat-quick-btn:hover { transform: scale(1.2); background: #f1f4f2; }
+.hdchat-quick-btn.is-on, .hdchat .hdchat-quick-btn.is-on { background: #e3f4e8; box-shadow: inset 0 0 0 1.5px var(--hd-green); }
+.hdchat-quick-btn:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 1px; }
+.hdchat-quick-pop .ant-popover-inner { border-radius: 999px; padding: 5px 6px; box-shadow: 0 10px 30px rgba(18, 20, 23, 0.16), 0 0 0 1px rgba(18, 20, 23, 0.04); }
+.hdchat-menu-pop {
+  background: #fff; border-radius: 18px; padding: 6px; font-family: var(--hd-font);
+  box-shadow: 0 10px 30px rgba(18, 20, 23, 0.16), 0 0 0 1px rgba(18, 20, 23, 0.04);
+}
+.hdchat-menu-pop .hdchat-quick { padding: 0 0 6px; margin-bottom: 4px; border-bottom: 1px solid var(--hd-line); }
+.hdchat-menu-pop .ant-dropdown-menu { box-shadow: none !important; padding: 0 !important; background: transparent !important; }
+.hdchat-menu-pop .ant-dropdown-menu-item { border-radius: 10px !important; font-family: var(--hd-font); }
+
+/* the quoted message at the top of a reply */
+.hdchat .hdchat-quote {
+  position: relative; overflow: hidden;
+  display: flex; flex-direction: column; gap: 1px; width: 100%; min-width: 170px; text-align: left;
+  margin: 2px 0 6px; padding: 6px 10px 6px 12px; border: 0; border-radius: 10px;
+  background: rgba(127, 127, 127, 0.16); color: inherit; font: inherit; cursor: pointer;
+  transition: background 0.12s;
+}
+.hdchat .hdchat-quote:hover { background: rgba(127, 127, 127, 0.25); }
+.hdchat-quote::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--hd-green); }
+.hdchat-quote-name { font-size: 12px; font-weight: 600; line-height: 1.3; }
+.hdchat-row.is-theirs .hdchat-quote-name { color: #8fdcab; }
+.hdchat-row.is-mine .hdchat-quote-name { color: var(--hd-green-ink); }
+.hdchat-quote-text {
+  font-size: 13px; line-height: 1.4; opacity: 0.78;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: pre-wrap; word-break: break-word;
+}
+.hdchat-quote-text svg { vertical-align: -1px; }
+.hdchat-quote-text.is-deleted { font-style: italic; }
+/* the message a quote points to, for a moment after jumping to it */
+.hdchat-row.is-flash .hdchat-bubble { animation: hdchat-flash 1.6s ease; }
+@keyframes hdchat-flash {
+  0%, 45% { box-shadow: 0 0 0 3px rgba(76, 175, 110, 0.6); }
+  100% { box-shadow: 0 0 0 3px rgba(76, 175, 110, 0); }
+}
+
+/* reactions: one pill hanging off the bubble's lower edge */
+.hdchat .hdchat-reactions {
+  align-self: flex-start; position: relative; z-index: 1;
+  margin: -8px 0 0 12px; height: 26px; padding: 0 9px 0 6px;
+  display: inline-flex; align-items: center; gap: 1px;
+  border: 0; border-radius: 999px; background: #fff; color: var(--hd-text-2); cursor: pointer;
+  font-size: 14px;
+  box-shadow: 0 2px 8px rgba(18, 20, 23, 0.12), 0 0 0 1px rgba(18, 20, 23, 0.05);
+  transition: transform 0.12s;
+}
+.hdchat-row.is-mine .hdchat-reactions { align-self: flex-end; margin: -8px 12px 0 0; }
+.hdchat .hdchat-reactions.is-mine { box-shadow: 0 2px 8px rgba(18, 20, 23, 0.12), 0 0 0 1.5px var(--hd-green); }
+.hdchat .hdchat-reactions:hover { transform: translateY(-1px); }
+.hdchat-reactions-count { margin-left: 4px; font-size: 12px; font-weight: 500; font-family: var(--hd-font); }
+.hdchat-react-pop .ant-popover-inner { border-radius: 16px; padding: 6px; }
+.hdchat-react-who { list-style: none; margin: 0; padding: 0; min-width: 200px; max-height: 260px; overflow: auto; font-family: var(--hd-font); }
+.hdchat-react-who li > div, .hdchat-react-who li > button {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 7px 10px; border: 0; border-radius: 10px; background: transparent;
+  text-align: left; font: inherit; font-size: 13.5px; color: var(--hd-text);
+}
+.hdchat-react-who li > button { cursor: pointer; }
+.hdchat-react-who li > button:hover { background: #f1f4f2; }
+.hdchat-react-who .hdchat-emoji { font-size: 20px; width: 24px; text-align: center; }
+.hdchat-react-name { display: flex; flex-direction: column; line-height: 1.25; }
+.hdchat-react-name small { font-size: 11.5px; color: var(--hd-text-3); }
+
+/* a voice message: round play button, loudness bars, time and speed */
+.hdchat-bubble.is-voice { padding: 8px 14px 8px 8px; }
+.hdchat-voice { display: flex; align-items: center; gap: 10px; width: clamp(210px, 28vw, 270px); }
+.hdchat .hdchat-voice-play {
+  width: 40px; height: 40px; flex-shrink: 0; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: transform 0.12s;
+}
+.hdchat-row.is-theirs .hdchat-voice-play { background: #fff; color: var(--hd-ink); }
+.hdchat-row.is-mine .hdchat-voice-play { background: var(--hd-ink); color: #fff; }
+.hdchat .hdchat-voice-play:active { transform: scale(0.94); }
+.hdchat .hdchat-voice-play:focus-visible { outline: 2px solid var(--hd-green); outline-offset: 2px; }
+.hdchat-voice-spin {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: hd-spin 0.7s linear infinite;
+}
+.hdchat-voice-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hdchat-wave { display: flex; align-items: center; gap: 2px; height: 28px; }
+.hdchat-wave span { flex: 1; min-width: 2px; max-width: 4px; border-radius: 2px; background: currentColor; opacity: 0.3; }
+.hdchat-wave span.is-played { background: var(--hd-green); opacity: 1; }
+.hdchat-wave.is-seekable { cursor: pointer; }
+.hdchat-wave:focus-visible { outline: 2px solid var(--hd-green); outline-offset: 2px; border-radius: 4px; }
+.hdchat-voice-foot {
+  display: flex; align-items: center; justify-content: space-between; min-height: 18px;
+  font-size: 11.5px; font-variant-numeric: tabular-nums; opacity: 0.75;
+}
+.hdchat .hdchat-voice-speed {
+  border: 0; border-radius: 999px; padding: 1px 7px;
+  font: inherit; font-size: 11px; font-weight: 600;
+  background: rgba(127, 127, 127, 0.22); color: inherit; cursor: pointer;
+}
+
+/* above the composer: the message being replied to */
+.hdchat-composer.has-reply { flex-wrap: wrap; }
+.hdchat-composer.has-reply textarea.ant-input { flex: 1 1 0; width: 0; min-width: 0; }
+.hdchat-replybar {
+  flex: 1 0 100%; position: relative; overflow: hidden;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 8px 8px 16px; border-radius: 16px; background: #fff;
+  box-shadow: 0 1px 2px rgba(18, 20, 23, 0.04);
+  animation: hdchat-rise 0.16s ease-out;
+}
+.hdchat-replybar::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--hd-green); }
+.hdchat-replybar-icon { color: var(--hd-green-ink); flex-shrink: 0; }
+.hdchat-replybar-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.hdchat-replybar-text strong { font-size: 12.5px; font-weight: 600; color: var(--hd-green-ink); }
+.hdchat-replybar-text span { font-size: 13px; font-weight: 300; color: var(--hd-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdchat-replybar-text span svg { vertical-align: -1px; }
+.hdchat .hdchat-replybar-close {
+  width: 30px; height: 30px; flex-shrink: 0; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--hd-text-3); cursor: pointer;
+}
+.hdchat .hdchat-replybar-close:hover { background: #f1f4f2; color: var(--hd-ink); }
+@keyframes hdchat-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* the composer while recording */
+.hdchat-recbar {
+  flex: 1; min-width: 0; height: 52px;
+  display: flex; align-items: center; gap: 10px; padding: 0 18px 0 6px;
+  border-radius: 26px; background: #fff; border: 1px solid #e2e9e5;
+  box-shadow: 0 1px 2px rgba(18, 20, 23, 0.04);
+}
+.hdchat .hdchat-rec-cancel {
+  width: 40px; height: 40px; flex-shrink: 0; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--hd-text-2); cursor: pointer;
+}
+.hdchat .hdchat-rec-cancel:hover { background: #fde8e8; color: var(--hd-red); }
+.hdchat-rec-dot { width: 10px; height: 10px; flex-shrink: 0; border-radius: 50%; background: var(--hd-red); animation: hdchat-pulse 1.1s ease-in-out infinite; }
+@keyframes hdchat-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
+.hdchat-rec-time { min-width: 38px; font-size: 14px; font-weight: 500; color: var(--hd-ink); font-variant-numeric: tabular-nums; }
+.hdchat-recbar .hdchat-wave { flex: 1; min-width: 0; height: 30px; color: var(--hd-ink); }
+.hdchat-wave.is-live span, .hdchat-wave.is-live span.is-played { background: var(--hd-ink); opacity: 0.75; transition: height 0.08s linear; }
+
+/* narrow: grey bubbles for them, black for me, so the colours swap */
+@container (max-width: 760px) {
+  .hdchat-row.is-theirs .hdchat-voice-play { background: var(--hd-ink); color: #fff; }
+  .hdchat-row.is-mine .hdchat-voice-play { background: #fff; color: var(--hd-ink); }
+  .hdchat-row.is-theirs .hdchat-quote-name { color: var(--hd-green-ink); }
+  .hdchat-row.is-mine .hdchat-quote-name { color: #8fdcab; }
+  .hdchat-replybar { background: #f1f2f4; box-shadow: none; }
+  .hdchat-recbar { height: 50px; background: #f1f2f4; border-color: transparent; box-shadow: none; }
+  .hdchat-voice { width: min(240px, 58vw); }
+  /* little room beside the bubbles: just the menu button (its pop-up has the reactions and Reply) */
+  .hdchat-actions { left: calc(100% + 2px); padding: 0; background: transparent; box-shadow: none; opacity: 1; pointer-events: auto; }
+  .hdchat-row.is-mine .hdchat-actions { right: calc(100% + 2px); }
+  .hdchat .hdchat-act:not(.is-more) { display: none; }
+  .hdchat .hdchat-act.is-more { width: 26px; height: 26px; opacity: 0.55; }
+  .hdchat-menu-pop .hdchat-quick-btn { width: 34px; height: 34px; font-size: 20px; }
+}
+
+/* touch screens (no hover): the same */
+@media (hover: none) {
+  .hdchat-actions { padding: 0; background: transparent; box-shadow: none; opacity: 1; pointer-events: auto; left: calc(100% + 2px); }
+  .hdchat-row.is-mine .hdchat-actions { left: auto; right: calc(100% + 2px); }
+  .hdchat .hdchat-act:not(.is-more) { display: none; }
+  .hdchat .hdchat-act.is-more { width: 26px; height: 26px; opacity: 0.55; }
+}
+
+/* ── edit, pins, search and "seen by" ── */
+/* "Pinned" / "Edited", small under the words of a message */
+.hdchat-flags { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; font-size: 11px; font-weight: 400; opacity: 0.6; }
+.hdchat-flag { display: inline-flex; align-items: center; gap: 3px; }
+.hdchat-replybar.is-edit::before { background: var(--hd-amber); }
+.hdchat-replybar.is-edit .hdchat-replybar-icon,
+.hdchat-replybar.is-edit .hdchat-replybar-text strong { color: #b7791f; }
+/* "… pinned a message": shows that message */
+.hdchat .hdchat-system-link {
+  display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; cursor: pointer;
+  font-size: 12.5px; font-weight: 300; color: var(--hd-text-2); padding: 2px 8px; border-radius: 999px;
+}
+.hdchat .hdchat-system-link:hover { background: rgba(255, 255, 255, 0.8); color: var(--hd-ink); }
+
+/* the pinned messages, under the header */
+.hdchat-pinbar {
+  display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+  margin: 0 10px 8px; padding: 4px 6px 4px 10px; border-radius: 16px;
+  background: #fff; box-shadow: 0 1px 2px rgba(18, 20, 23, 0.05), 0 0 0 1px rgba(18, 20, 23, 0.04);
+  animation: hdchat-rise 0.16s ease-out;
+}
+.hdchat-pinbar-steps { display: flex; flex-direction: column; gap: 2px; align-self: stretch; justify-content: center; }
+.hdchat-pinbar-steps i { width: 3px; flex: 1; max-height: 12px; border-radius: 2px; background: #d9e1dc; }
+.hdchat-pinbar-steps i.is-on { background: var(--hd-green); }
+.hdchat .hdchat-pinbar-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  border: 0; background: transparent; cursor: pointer; text-align: left; padding: 4px 6px; border-radius: 12px;
+}
+.hdchat .hdchat-pinbar-main:hover { background: #f5f8f6; }
+.hdchat-pinbar-icon { color: var(--hd-green-ink); flex-shrink: 0; transform: rotate(30deg); }
+.hdchat-pinbar-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.hdchat-pinbar-text strong { font-size: 12px; font-weight: 600; color: var(--hd-green-ink); }
+.hdchat-pinbar-text span { font-size: 13px; font-weight: 300; color: var(--hd-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdchat-pinbar-text span svg { vertical-align: -1px; }
+.hdchat .hdchat-pinbar-unpin {
+  width: 32px; height: 32px; flex-shrink: 0; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--hd-text-3); cursor: pointer;
+}
+.hdchat .hdchat-pinbar-unpin:hover { background: #f1f4f2; color: var(--hd-ink); }
+
+/* search inside a chat */
+.hdchat-searchpanel {
+  flex-shrink: 0; margin: 0 10px 8px; border-radius: 18px; background: #fff; overflow: hidden;
+  box-shadow: 0 1px 2px rgba(18, 20, 23, 0.05), 0 0 0 1px rgba(18, 20, 23, 0.05);
+  animation: hdchat-rise 0.16s ease-out;
+}
+.hdchat-searchpanel-bar { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 6px 0 16px; color: var(--hd-text-3); }
+.hdchat-searchpanel-bar input {
+  flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent;
+  font: inherit; font-size: 14.5px; color: var(--hd-ink);
+}
+.hdchat-searchpanel-results { border-top: 1px solid var(--hd-line); max-height: min(46vh, 360px); overflow-y: auto; }
+.hdchat-searchpanel-results ul { list-style: none; margin: 0; padding: 4px; }
+.hdchat .hdchat-searchpanel-results li > button {
+  width: 100%; display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px;
+  border: 0; border-radius: 14px; background: transparent; cursor: pointer; text-align: left;
+}
+.hdchat .hdchat-searchpanel-results li > button:hover { background: var(--hd-row-active); }
+.hdchat-searchpanel-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hdchat-searchpanel-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.hdchat-searchpanel-top strong { font-size: 13px; font-weight: 500; color: var(--hd-ink); }
+.hdchat-searchpanel-top small { font-size: 11.5px; color: var(--hd-text-3); white-space: nowrap; }
+.hdchat-searchpanel-text {
+  font-size: 13.5px; font-weight: 300; color: var(--hd-text-2); line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word;
+}
+.hdchat-searchpanel-text mark { background: #fff1c2; color: var(--hd-ink); border-radius: 3px; padding: 0 1px; }
+.hdchat-searchpanel-note { margin: 0; padding: 18px 16px; text-align: center; font-size: 13px; color: var(--hd-text-3); }
+.hdchat .hdchat-searchpanel-more button {
+  width: 100%; height: 38px; border: 0; border-radius: 12px; background: transparent; cursor: pointer;
+  font-size: 13px; font-weight: 500; color: var(--hd-green-ink);
+}
+.hdchat .hdchat-searchpanel-more button:hover { background: var(--hd-row-active); }
+
+/* "Seen by" */
+.hdchat-seen-preview { max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdchat-seen { display: flex; flex-direction: column; gap: 14px; max-height: min(56vh, 460px); overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.hdchat-seen-section h3 {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 6px;
+  font-size: 12.5px; font-weight: 600; color: var(--hd-text-2); text-transform: none;
+}
+.hdchat-seen-section h3 .is-read { color: #3b82f6; }
+.hdchat-seen-section ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.hdchat-seen-section li { display: flex; align-items: center; gap: 12px; padding: 6px 4px; border-radius: 12px; }
+.hdchat-seen-section li span { display: flex; flex-direction: column; min-width: 0; }
+.hdchat-seen-section li strong { font-size: 14px; font-weight: 500; color: var(--hd-ink); }
+.hdchat-seen-section li small { font-size: 12px; color: var(--hd-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hdchat-seen-loading { display: flex; justify-content: center; padding: 24px 0; color: var(--hd-text-3); }
+.hdchat-seen-empty { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--hd-text-3); }
+
+/* ── the "Calls" tab: my call history ── */
+.hdchat-calls { order: 4; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.hdchat-calls-tabs { display: flex; gap: 4px; margin: 0 16px 6px; padding: 3px; border-radius: 999px; background: #f2f4f3; flex-shrink: 0; }
+.hdchat .hdchat-calls-tab {
+  flex: 1; height: 30px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
+  font-size: 13px; font-weight: 500; color: var(--hd-text-2); transition: background 0.15s, color 0.15s;
+}
+.hdchat .hdchat-calls-tab.is-on { background: #fff; color: var(--hd-ink); box-shadow: 0 1px 3px rgba(18, 20, 23, 0.1); }
+.hdchat .hdchat-calls-tab:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 1px; }
+.hdchat-list > li.hdchat-calls-day {
+  position: sticky; top: 0; z-index: 1; padding: 10px 14px 4px; margin-top: 0;
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--hd-text-3); background: var(--hd-card);
+}
+.hdchat-call-line {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13.5px; font-weight: 300; color: var(--hd-text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.hdchat-call-line svg { flex-shrink: 0; color: var(--hd-green); }
+.hdchat-call-row.is-missed .hdchat-item-title,
+.hdchat-call-row.is-missed .hdchat-call-line,
+.hdchat-call-row.is-missed .hdchat-call-line svg { color: var(--hd-red); }
+.hdchat .hdchat-call-again {
+  width: 38px; height: 38px; flex-shrink: 0; border: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #f1f4f2; color: var(--hd-ink); cursor: pointer; transition: background 0.15s, color 0.15s, transform 0.15s;
+}
+.hdchat .hdchat-call-again:hover:not(:disabled) { background: var(--hd-ink); color: #fff; transform: scale(1.05); }
+.hdchat .hdchat-call-again:disabled { opacity: 0.4; cursor: not-allowed; }
+.hdchat .hdchat-call-again:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 2px; }
+.hdchat-calls-confirm { margin: 0; color: var(--hd-text-2); font-size: 14px; }
