@@ -264,7 +264,7 @@ const ViewAnnouncementModal: React.FC<Props> = ({ visible, announcement, onClose
         <Divider style={{ marginTop: 32, marginBottom: 8 }} />
 
         <Text type="secondary" style={{ fontSize: 12, display: "block", textAlign: "center" }}>
-          © {new Date().getFullYear()} IT Connect — Announcement Details
+          © {new Date().getFullYear()} DBL Connect — Announcement Details
         </Text>
       </Modal>
     </>

@@ -8,11 +8,11 @@ function UnreadTitle() {
   const { data } = useGetChatUnreadQuery();
   const unread = data?.data?.unread_conversations || 0;
   useEffect(() => {
-    document.title = unread > 0 ? `(${unread}) Messages · DBL Helpdesk` : "Messages · DBL Helpdesk";
+    document.title = unread > 0 ? `(${unread}) Messages · DBL Connect` : "Messages · DBL Connect";
   }, [unread]);
   useEffect(
     () => () => {
-      document.title = "DBL IT Connect";
+      document.title = "DBL Connect";
     },
     []
   );

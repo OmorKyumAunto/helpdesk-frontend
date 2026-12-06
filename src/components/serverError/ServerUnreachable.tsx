@@ -25,7 +25,7 @@ export default function ServerUnreachable({ onRetry }: Props) {
       <Result
         status="500"
         title="Can't reach the server"
-        subTitle="The DBL Helpdesk server is currently unreachable. Please check your connection or try again in a moment."
+        subTitle="The DBL Connect server is currently unreachable. Please check your connection or try again in a moment."
         extra={
           <Button
             type="primary"

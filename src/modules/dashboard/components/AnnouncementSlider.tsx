@@ -507,7 +507,7 @@ const AnnouncementsVerticalList = () => {
             textAlign: "center" 
           }}>
             <Text type="secondary" style={{ fontSize: 12 }}>
-              © {new Date().getFullYear()} IT Connect — Announcement Details
+              © {new Date().getFullYear()} DBL Connect — Announcement Details
             </Text>
           </div>
         </div>
