@@ -31,7 +31,7 @@ export const Login = () => {
         // first sign-in with the default password: set a new one (e-mail code) before going in
         if (err?.status === 403 && err?.data?.code === "password_setup_required") {
           const d = err.data.data || {};
-          setSetup({ setupToken: d.setup_token, employeeId: values.id, email: d.email || "your e-mail", hasEmail: d.has_email !== false });
+          setSetup({ setupToken: d.setup_token, employeeId: values.id, email: d.email || "your e-mail", hasEmail: d.has_email !== false, codeRequired: d.code_required !== false });
         }
       });
   };

@@ -48,8 +48,9 @@ export const api = createApi({
       query: (body) => ({ url: "/authentication/first-login/send-otp", method: "POST", body }),
     }),
 
-    // Step 2: the code + the new password; signs in like a normal login.
-    firstLoginComplete: builder.mutation<ILoginResponse<IUser>, { setup_token: string; otp: string; new_password: string }>({
+    // Step 2: the code + the new password; signs in like a normal login. No code for an account with
+    // no e-mail (the 403 login answer says code_required: false).
+    firstLoginComplete: builder.mutation<ILoginResponse<IUser>, { setup_token: string; otp?: string; new_password: string }>({
       query: (body) => ({ url: "/authentication/first-login/complete", method: "POST", body, credentials: "include" }),
       onQueryStarted: async (_arg, { dispatch, queryFulfilled }) => {
         try {

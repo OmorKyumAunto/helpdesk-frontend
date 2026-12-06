@@ -3,11 +3,12 @@ import { Alert, Button, Input, Modal } from "antd";
 import { useEffect, useState } from "react";
 import { useFirstLoginCompleteMutation, useFirstLoginSendOtpMutation } from "../../app/api/api";
 
-export type FirstLoginSetup = { setupToken: string; employeeId: string; email: string; hasEmail: boolean };
+export type FirstLoginSetup = { setupToken: string; employeeId: string; email: string; hasEmail: boolean; codeRequired: boolean };
 
 /**
  * First sign-in with the default password (the employee ID): set your own password, confirmed with a
- * 6-digit code e-mailed to you. On success the person is signed in (the login mutation's flow).
+ * 6-digit code e-mailed to you. An account with no e-mail has nowhere to receive a code, so it only
+ * chooses the password (codeRequired false). On success the person is signed in (the login mutation's flow).
  */
 export const FirstLoginPassword = ({ setup, onClose }: { setup: FirstLoginSetup | null; onClose: () => void }) => {
   const [sendOtp, { isLoading: sending }] = useFirstLoginSendOtpMutation();
@@ -41,7 +42,8 @@ export const FirstLoginPassword = ({ setup, onClose }: { setup: FirstLoginSetup 
   const mixed = /[A-Za-z]/.test(password) && /[0-9]/.test(password);
   const notId = password.length > 0 && password.trim().toLowerCase() !== setup.employeeId.trim().toLowerCase();
   const matches = confirm.length > 0 && confirm === password;
-  const ready = otp.trim().length === 6 && longEnough && mixed && notId && matches;
+  const noCode = !setup.codeRequired; // no e-mail on the account: nothing to send a code to
+  const ready = (noCode || otp.trim().length === 6) && longEnough && mixed && notId && matches;
 
   const errorText = (e: any, fallback: string) => (e?.data?.message as string) || fallback;
 
@@ -60,7 +62,7 @@ export const FirstLoginPassword = ({ setup, onClose }: { setup: FirstLoginSetup 
     if (!ready) return;
     setError(null);
     try {
-      await complete({ setup_token: setup.setupToken, otp: otp.trim(), new_password: password }).unwrap();
+      await complete({ setup_token: setup.setupToken, ...(noCode ? {} : { otp: otp.trim() }), new_password: password }).unwrap();
       onClose(); // signed in: the app moves on to the dashboard
     } catch (e) {
       setError(errorText(e, "Something went wrong. Please try again."));
@@ -72,6 +74,30 @@ export const FirstLoginPassword = ({ setup, onClose }: { setup: FirstLoginSetup 
       {ok ? <CheckCircleFilled style={{ color: "#16A34A" }} /> : <MinusCircleOutlined style={{ color: "#C9C6D6" }} />}
       {text}
     </div>
+  );
+
+  const passwordFields = (
+    <>
+      <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} placeholder="New password" size="large" autoComplete="new-password" style={{ borderRadius: 14 }} />
+      <Input.Password
+        value={confirm}
+        onChange={(e) => setConfirm(e.target.value)}
+        onPressEnter={save}
+        placeholder="Confirm new password"
+        size="large"
+        autoComplete="new-password"
+        style={{ borderRadius: 14, marginTop: 10 }}
+      />
+      <div style={{ margin: "10px 0 14px" }}>
+        {rule("At least 8 characters", longEnough)}
+        {rule("Letters and numbers", mixed)}
+        {rule("Not your employee ID", notId)}
+        {rule("Both passwords match", matches)}
+      </div>
+      <Button type="primary" block size="large" disabled={!ready} loading={saving} onClick={save} style={{ borderRadius: 999, background: ready ? "#2563EB" : undefined }}>
+        Set password &amp; sign in
+      </Button>
+    </>
   );
 
   return (
@@ -86,7 +112,17 @@ export const FirstLoginPassword = ({ setup, onClose }: { setup: FirstLoginSetup 
         </div>
       </div>
 
-      {!setup.hasEmail ? (
+      {noCode ? (
+        <>
+          <div style={{ fontWeight: 600, margin: "8px 0 6px" }}>
+            <LockOutlined /> New password
+          </div>
+          <div style={{ color: "#6F6B80", fontSize: 13, marginBottom: 10 }}>
+            Keep it safe. Your account has no e-mail, so if you forget this password, only IT support can reset it.
+          </div>
+          {passwordFields}
+        </>
+      ) : !setup.hasEmail ? (
         <Alert type="warning" showIcon message="There's no valid e-mail on your account, so we can't send a code. Please contact IT support to set your password." />
       ) : (
         <>
@@ -120,25 +156,7 @@ export const FirstLoginPassword = ({ setup, onClose }: { setup: FirstLoginSetup 
               <div style={{ fontWeight: 600, margin: "10px 0 6px" }}>
                 <LockOutlined /> 2. New password
               </div>
-              <Input.Password value={password} onChange={(e) => setPassword(e.target.value)} placeholder="New password" size="large" autoComplete="new-password" style={{ borderRadius: 14 }} />
-              <Input.Password
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-                onPressEnter={save}
-                placeholder="Confirm new password"
-                size="large"
-                autoComplete="new-password"
-                style={{ borderRadius: 14, marginTop: 10 }}
-              />
-              <div style={{ margin: "10px 0 14px" }}>
-                {rule("At least 8 characters", longEnough)}
-                {rule("Letters and numbers", mixed)}
-                {rule("Not your employee ID", notId)}
-                {rule("Both passwords match", matches)}
-              </div>
-              <Button type="primary" block size="large" disabled={!ready} loading={saving} onClick={save} style={{ borderRadius: 999, background: ready ? "#2563EB" : undefined }}>
-                Set password &amp; sign in
-              </Button>
+              {passwordFields}
             </>
           )}
         </>

@@ -179,17 +179,15 @@ const EmployeeList = () => {
           title="Reset password to default?"
           description={
             <div style={{ maxWidth: 280 }}>
+              {`${record.name || "This employee"}'s password becomes their employee ID${record.employee_id ? ` (${record.employee_id})` : ""}. `}
               {hasMail(record.email)
-                ? `${record.name || "This employee"}'s password becomes their employee ID${
-                    record.employee_id ? ` (${record.employee_id})` : ""
-                  }. At their next sign-in they'll choose a new one with a code sent to ${record.email}.`
-                : "There's no valid e-mail on this employee, so they couldn't receive the code to set a new password. Add an e-mail first."}
+                ? `At their next sign-in they'll choose a new one with a code sent to ${record.email}.`
+                : "There's no e-mail on this employee, so at their next sign-in they'll choose a new one without a code."}
             </div>
           }
           onConfirm={() => record?.id && resetPassword(record.id)}
           okText="Reset"
           cancelText="Cancel"
-          okButtonProps={{ disabled: !hasMail(record.email) }}
           // into the page body: inside the row, the list's scrolling container would clip it; below the
           // button, so the button's own tooltip (above it) doesn't cover Cancel / Reset
           getPopupContainer={() => document.body}
