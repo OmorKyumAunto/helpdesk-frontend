@@ -134,7 +134,7 @@ const ForwardModal: React.FC<Props> = ({ message, onClose }) => {
     const on = isChosen(t);
     return (
       <button type="button" key={t.key} role="option" aria-selected={on} className={`hdchat-person${on ? " is-chosen" : ""}`} onClick={() => toggle(t)}>
-        <ChatAvatar name={t.name} userId={t.group ? undefined : t.userId} group={t.group} size={38} />
+        <ChatAvatar name={t.name} userId={t.group ? undefined : t.userId} group={t.group} conversationId={t.conversationId} size={38} />
         <span className="hdchat-person-text">
           <span className="hdchat-person-name">
             <span className="hdchat-person-label">{t.name}</span>
@@ -186,7 +186,7 @@ const ForwardModal: React.FC<Props> = ({ message, onClose }) => {
         <div className="hdchat-chips" aria-label="Forward to">
           {chosen.map((t) => (
             <span key={t.key} className="hdchat-chip">
-              <ChatAvatar name={t.name} group={t.group} size={24} />
+              <ChatAvatar name={t.name} userId={t.group ? undefined : t.userId} group={t.group} conversationId={t.conversationId} size={24} />
               <span className="hdchat-chip-name">{t.name}</span>
               <button type="button" aria-label={`Remove ${t.name}`} onClick={() => toggle(t)}>
                 <X size={12} />

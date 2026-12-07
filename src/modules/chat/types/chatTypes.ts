@@ -9,6 +9,8 @@ export interface IChatPerson {
   department?: string | null;
   unit_name?: string | null;
   email?: string | null;
+  /** the profile photo's address on the API server ("/api/v1/photos/…"); null shows initials */
+  photo?: string | null;
   online?: boolean;
 }
 
@@ -22,7 +24,7 @@ export interface ICallMeta {
 }
 
 export interface ISystemMeta {
-  event: "created" | "renamed" | "added" | "removed" | "left" | "pinned";
+  event: "created" | "renamed" | "added" | "removed" | "left" | "pinned" | "photo";
   actor_id: number;
   target_ids?: number[];
   title?: string;
@@ -132,7 +134,16 @@ export interface IConversation {
   title: string;
   /** false for a group without its own name: its title is made from the members' names */
   named?: boolean;
-  other_user: { id: number; name: string; employee_id: string | null; role_id: number | null; online: boolean } | null;
+  other_user: {
+    id: number;
+    name: string;
+    employee_id: string | null;
+    role_id: number | null;
+    photo?: string | null;
+    online: boolean;
+  } | null;
+  /** the group's photo, or the other person's; null shows initials */
+  photo?: string | null;
   member_count: number;
   is_member: boolean;
   is_admin: boolean;

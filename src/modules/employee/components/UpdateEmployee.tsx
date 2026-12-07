@@ -12,6 +12,7 @@ import { useGetLicensesQuery } from "../../Licenses/api/licenseEndPoint";
 import { useUpdateEmployeeMutation } from "../api/employeeEndPoint";
 import { IEmployee, IFromData } from "../types/employeeTypes";
 import { avatarGradient, getAvatarColor, getInitials, LINE } from "../utils/avatar";
+import { PhotoFill } from "../../chat/utils/photos";
 const { Option } = Select;
 
 const UpdateEmployee = ({ employee }: { employee: IEmployee }) => {
@@ -184,7 +185,7 @@ const UpdateEmployee = ({ employee }: { employee: IEmployee }) => {
             boxShadow: `0 6px 14px ${headerColor.fg}45`,
           }}
         >
-          {getInitials(name)}
+          <PhotoFill employeeId={employee_id} photo={employee?.photo}>{getInitials(name)}</PhotoFill>
         </div>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 17, fontWeight: 680, color: "#101828" }}>{name || "Edit Employee"}</div>

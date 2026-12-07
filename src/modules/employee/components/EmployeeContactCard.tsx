@@ -11,6 +11,7 @@ import { motion } from "framer-motion";
 import { ReactNode } from "react";
 import { IEmployee } from "../types/employeeTypes";
 import { avatarGradient, getAvatarColor, getInitials, LINE, LINE_SOFT } from "../utils/avatar";
+import { PhotoFill } from "../../chat/utils/photos";
 
 const { Text } = Typography;
 
@@ -184,7 +185,7 @@ const EmployeeContactCard = ({ employee, actions, onView }: TProps) => {
           zIndex: 2,
         }}
       >
-        {getInitials(employee.name)}
+        <PhotoFill employeeId={employee.employee_id} photo={employee.photo}>{getInitials(employee.name)}</PhotoFill>
       </motion.div>
 
       <div style={{ padding: "36px 16px 16px", flex: 1, display: "flex", flexDirection: "column" }}>

@@ -44,7 +44,7 @@ const ChatHead: React.FC<Props> = ({ chat, live, myId, onOpen, onRemove }) => {
         onClick={onOpen}
         aria-label={`Open the chat with ${info.title}${unread ? `, ${unread} unread` : ""}`}
       >
-        <ChatAvatar name={info.title} group={group} userId={info.other_user?.id} size={40} />
+        <ChatAvatar name={info.title} group={group} userId={info.other_user?.id} conversationId={info.id} size={40} />
         <span className="hdchat-head-text">
           <strong>{info.title}</strong>
           <span className={fresh ? "is-new" : undefined}>{freshText || about}</span>

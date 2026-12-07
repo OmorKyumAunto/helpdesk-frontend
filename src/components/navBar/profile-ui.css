@@ -73,6 +73,7 @@
   font-weight: 700;
   letter-spacing: 0.02em;
   user-select: none;
+  overflow: hidden;
 }
 
 .pf-hero__main { flex: 1 1 260px; min-width: 0; }

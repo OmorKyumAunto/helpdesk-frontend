@@ -3,6 +3,8 @@ export interface IEmployee {
   id: number;
   role_id: number;
   employee_id: string;
+  /** the profile photo's address on the API server; null shows initials */
+  photo?: string | null;
   name: string;
   department: string;
   designation: string;

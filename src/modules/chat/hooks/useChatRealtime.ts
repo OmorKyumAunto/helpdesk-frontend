@@ -8,6 +8,7 @@ import {
   messageDeleted,
   messageEdited,
   setConnected,
+  setPhoto,
   setReactions,
   setTyping,
   updatePresence,
@@ -71,6 +72,10 @@ export const useChatRealtime = (myId: number | null) => {
       dispatch(chatEndPoint.util.invalidateTags([{ type: "chat_conversation", id: p.conversation_id }]));
     };
     const onPresence = (p: { user_id: number; online: boolean; last_seen_at?: string | null }) => dispatch(updatePresence(p));
+    // someone changed or removed their photo: their face updates wherever it is on screen
+    const onPhoto = (p: { user_id: number; employee_id?: string | null; photo: string | null }) => {
+      if (p && p.user_id) dispatch(setPhoto({ user_id: Number(p.user_id), photo: p.photo || null, employee_id: p.employee_id ?? null }));
+    };
     const onConnect = () => {
       dispatch(setConnected(true));
       refreshInbox();
@@ -88,6 +93,7 @@ export const useChatRealtime = (myId: number | null) => {
     socket.on("chat:pins", onPins);
     socket.on("chat:conversation-changed", onChanged);
     socket.on("presence:update", onPresence);
+    socket.on("chat:photo", onPhoto);
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     if (socket.connected) dispatch(setConnected(true));
@@ -102,6 +108,7 @@ export const useChatRealtime = (myId: number | null) => {
       socket.off("chat:pins", onPins);
       socket.off("chat:conversation-changed", onChanged);
       socket.off("presence:update", onPresence);
+      socket.off("chat:photo", onPhoto);
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
     };

@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { ReactNode } from "react";
 import { IEmployee } from "../types/employeeTypes";
 import { avatarGradient, getAvatarColor, getInitials, LINE, LINE_SOFT } from "../utils/avatar";
+import { PhotoFill } from "../../chat/utils/photos";
 
 type TProps = {
   data: IEmployee[];
@@ -195,7 +196,7 @@ const AddressBookList = ({
                         flexShrink: 0,
                       }}
                     >
-                      {getInitials(emp.name)}
+                      <PhotoFill employeeId={emp.employee_id} photo={emp.photo}>{getInitials(emp.name)}</PhotoFill>
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 600, color: "#101828", ...cellEllipsis }} title={emp.name}>

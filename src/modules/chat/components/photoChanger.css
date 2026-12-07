@@ -1,0 +1,107 @@
+/* PhotoChanger (camera on an avatar) and PhotoCropModal ("Move and zoom"). */
+
+.phx {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.phx-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.18);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+.phx-badge:hover { background: #1d4ed8; transform: scale(1.06); }
+.phx-badge:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+
+.phx-crop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding-top: 4px;
+}
+
+.phx-crop-view {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #0f1117;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.phx-crop-view:active { cursor: grabbing; }
+.phx-crop-view:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+
+.phx-crop-img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* the round guide: everything outside the circle is dimmed */
+.phx-crop-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 999px rgba(15, 17, 23, 0.55);
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline-offset: -2px;
+  pointer-events: none;
+}
+
+.phx-crop-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: #cbd5e1;
+  font-size: 13px;
+  text-align: center;
+}
+
+.phx-crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 300px;
+}
+.phx-crop-zoom .ant-slider { flex: 1; margin: 0; }
+.phx-crop-zoom button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #f1f5f9;
+  color: #334155;
+  cursor: pointer;
+}
+.phx-crop-zoom button:disabled { opacity: 0.45; cursor: default; }
+
+.phx-crop-hint {
+  margin: 0;
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phx-badge { transition: none; }
+}

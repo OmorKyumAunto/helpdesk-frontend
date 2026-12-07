@@ -1108,7 +1108,7 @@ const CallCard: React.FC<{
                       </>
                     )}
                     {state.phase === "active" && <span ref={ringRef} className="callcard-level" />}
-                    <ChatAvatar name={state.peer?.name} size={32} />
+                    <ChatAvatar name={state.peer?.name} userId={state.peer?.id || null} size={32} />
                   </span>
                   <span className={`callcard-status${state.phase === "active" && !state.reconnecting ? " is-live" : ""}`}>{status}</span>
                   {state.phase === "active" && <SignalBars level={api.quality} />}
@@ -1131,7 +1131,7 @@ const CallCard: React.FC<{
                   </>
                 )}
                 {state.phase === "active" && <span ref={ringRef} className="callcard-level" />}
-                <ChatAvatar name={state.peer?.name} size={44} />
+                <ChatAvatar name={state.peer?.name} userId={state.peer?.id || null} size={44} />
               </span>
               <div className="callcard-text">
                 <div className="callcard-name">{state.peer?.name || "Call"}</div>
@@ -1291,7 +1291,7 @@ const VideoStage: React.FC<{
         <div className="vstage-placeholder">
           <span className="vstage-av">
             {state.phase === "active" && <span ref={ringRef} className="vstage-level" />}
-            <ChatAvatar name={state.peer?.name} size={state.expanded ? 132 : 92} />
+            <ChatAvatar name={state.peer?.name} userId={state.peer?.id || null} size={state.expanded ? 132 : 92} />
           </span>
           {state.phase === "active" && !state.remoteCamera && state.media === "video" && <span>Camera off</span>}
         </div>

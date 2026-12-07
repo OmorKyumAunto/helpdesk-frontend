@@ -332,15 +332,17 @@
   position: relative;
   padding: 10px 16px;
   border-radius: 6px 20px 20px 6px;
-  background: var(--hd-ink);
-  color: #fff;
+  /* theirs white, mine light blue (the phone app's blue): the user's pick over black for theirs */
+  background: #fff;
+  color: var(--hd-text);
+  box-shadow: 0 1px 2px rgba(18, 20, 23, 0.06), 0 0 0 1px rgba(18, 20, 23, 0.03);
   font-size: 14.5px; font-weight: 300; line-height: 1.5;
 }
 .hdchat-row.is-theirs.is-last .hdchat-bubble { border-bottom-left-radius: 20px; }
 .hdchat-row.is-mine .hdchat-bubble {
   border-radius: 20px 6px 6px 20px;
-  background: #fff; color: var(--hd-text);
-  box-shadow: 0 1px 2px rgba(18, 20, 23, 0.06), 0 0 0 1px rgba(18, 20, 23, 0.03);
+  background: #dce8ff; color: var(--hd-text);
+  box-shadow: none;
 }
 .hdchat-row.is-mine.is-last .hdchat-bubble { border-bottom-right-radius: 20px; }
 /* their avatar sits beside the first bubble of a run, top-aligned, never over the text */
@@ -700,7 +702,7 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
   .hdchat-row.is-theirs { padding-left: 36px; }
   .hdchat-bubble-avatar { left: -36px; }
   .hdchat-bubble { background: #f1f2f4; color: var(--hd-text); }
-  .hdchat-row.is-mine .hdchat-bubble { background: var(--hd-ink); color: #fff; box-shadow: none; }
+  .hdchat-row.is-mine .hdchat-bubble { background: #dce8ff; color: var(--hd-text); box-shadow: none; }
   .hdchat-sender { color: var(--hd-text-3); }
   .hdchat-stack, .hdchat-call { max-width: 84%; }
   .hdchat-call { background: #f6f7f8; box-shadow: none; }
@@ -834,7 +836,7 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 .hdchat .hdchat-quote:hover { background: rgba(127, 127, 127, 0.25); }
 .hdchat-quote::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--hd-green); }
 .hdchat-quote-name { font-size: 12px; font-weight: 600; line-height: 1.3; }
-.hdchat-row.is-theirs .hdchat-quote-name { color: #8fdcab; }
+.hdchat-row.is-theirs .hdchat-quote-name { color: var(--hd-green-ink); }
 .hdchat-row.is-mine .hdchat-quote-name { color: var(--hd-green-ink); }
 .hdchat-quote-text {
   font-size: 13px; line-height: 1.4; opacity: 0.78;
@@ -887,8 +889,7 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   transition: transform 0.12s;
 }
-.hdchat-row.is-theirs .hdchat-voice-play { background: #fff; color: var(--hd-ink); }
-.hdchat-row.is-mine .hdchat-voice-play { background: var(--hd-ink); color: #fff; }
+.hdchat-row .hdchat-voice-play { background: var(--hd-ink); color: #fff; }
 .hdchat .hdchat-voice-play:active { transform: scale(0.94); }
 .hdchat .hdchat-voice-play:focus-visible { outline: 2px solid var(--hd-green); outline-offset: 2px; }
 .hdchat-voice-spin {
@@ -955,12 +956,8 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 .hdchat-recbar .hdchat-wave { flex: 1; min-width: 0; height: 30px; color: var(--hd-ink); }
 .hdchat-wave.is-live span, .hdchat-wave.is-live span.is-played { background: var(--hd-ink); opacity: 0.75; transition: height 0.08s linear; }
 
-/* narrow: grey bubbles for them, black for me, so the colours swap */
+/* narrow (white background): grey bubbles for them, the same light blue for me */
 @container (max-width: 760px) {
-  .hdchat-row.is-theirs .hdchat-voice-play { background: var(--hd-ink); color: #fff; }
-  .hdchat-row.is-mine .hdchat-voice-play { background: #fff; color: var(--hd-ink); }
-  .hdchat-row.is-theirs .hdchat-quote-name { color: var(--hd-green-ink); }
-  .hdchat-row.is-mine .hdchat-quote-name { color: #8fdcab; }
   .hdchat-replybar { background: #f1f2f4; box-shadow: none; }
   .hdchat-recbar { height: 50px; background: #f1f2f4; border-color: transparent; box-shadow: none; }
   .hdchat-voice { width: min(240px, 58vw); }

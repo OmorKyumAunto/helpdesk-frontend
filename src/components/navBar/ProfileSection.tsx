@@ -17,6 +17,9 @@ import notification from "../../common/utils/Notification";
 import UpdateEmployee from "../../modules/employee/components/UpdateEmployee";
 import SeatingLocationModal from "../../modules/employee/components/SeatingLocationModal";
 import ChangeEmployeePassword from "./ChangePassword";
+import { useRemoveMyPhotoMutation, useSetMyPhotoMutation } from "../../modules/chat/api/chatEndPoints";
+import PhotoChanger from "../../modules/chat/components/PhotoChanger";
+import { PhotoImg, usePhoto } from "../../modules/chat/utils/photos";
 import "./profile-ui.css";
 
 const ROLE_LABEL: Record<number, string> = {
@@ -95,6 +98,16 @@ const ProfileSection = () => {
     }
   };
 
+  // my photo (every role can set or remove their own)
+  const myPhoto = usePhoto({ me: true });
+  const [setMyPhoto] = useSetMyPhotoMutation();
+  const [removeMyPhoto] = useRemoveMyPhotoMutation();
+  const uploadPhoto = (jpeg: Blob) => {
+    const form = new FormData();
+    form.append("photo", jpeg, "photo.jpg");
+    return setMyPhoto(form).unwrap();
+  };
+
   const openModal = (title: string, content: JSX.Element, width: number) =>
     dispatch(setCommonModal({ title, content, show: true, width }));
 
@@ -103,9 +116,22 @@ const ProfileSection = () => {
       {/* Identity */}
       <div className="pf-card">
         <div className="pf-hero">
-          <div className="pf-avatar" aria-hidden="true">
-            {initials(name)}
-          </div>
+          <PhotoChanger
+            title="Profile photo"
+            label="Change profile photo"
+            hasPhoto={!!myPhoto}
+            upload={uploadPhoto}
+            remove={() => removeMyPhoto().unwrap()}
+          >
+            <div className="pf-avatar" aria-hidden="true">
+              <PhotoImg
+                path={myPhoto}
+                size={76}
+                style={{ width: "100%", height: "100%" }}
+                fallback={initials(name)}
+              />
+            </div>
+          </PhotoChanger>
 
           <div className="pf-hero__main">
             <div className="pf-hero__name">{name || "—"}</div>

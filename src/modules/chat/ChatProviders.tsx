@@ -5,6 +5,7 @@ import { CallProvider } from "../calls/CallProvider";
 import { useGetChatMeQuery } from "./api/chatEndPoints";
 import { useChatRealtime } from "./hooks/useChatRealtime";
 import { resetChat } from "./store/chatSlice";
+import { resetPhotoLookups } from "./utils/photos";
 import ChatPanel from "./ChatPanel";
 
 /* Opens the live connection while someone is signed in, keeps chat state in sync and mounts the
@@ -20,6 +21,7 @@ const ChatProviders: React.FC<{ children: React.ReactNode; launcher?: boolean }>
     if (!token) {
       socket.disconnect();
       dispatch(resetChat());
+      resetPhotoLookups();
       return;
     }
     // a new login replaces the old connection

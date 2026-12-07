@@ -3,16 +3,20 @@ import { createPortal } from "react-dom";
 import { Button, Dropdown, Input, Modal, Popconfirm, Tooltip, message } from "antd";
 import type { MenuProps } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
-import { Building2, Check, IdCard, LogOut, Mail, MapPin, MoreHorizontal, Pencil, Phone, PhoneCall, UserPlus, Video, X } from "lucide-react";
+import { Building2, Check, IdCard, LogOut, Mail, MapPin, MoreHorizontal, Pencil, Phone, PhoneCall, Search, UserPlus, Video, X } from "lucide-react";
 import ChatAvatar from "./ChatAvatar";
 import ContactPicker from "./ContactPicker";
 import {
   useAddChatGroupMembersMutation,
   useLeaveChatGroupMutation,
   useRemoveChatGroupMemberMutation,
+  useRemoveChatGroupPhotoMutation,
   useRenameChatGroupMutation,
   useSetChatGroupAdminMutation,
+  useSetChatGroupPhotoMutation,
 } from "../api/chatEndPoints";
+import PhotoChanger from "./PhotoChanger";
+import { usePhoto } from "../utils/photos";
 import { IChatPerson, IConversationDetails } from "../types/chatTypes";
 import { useAppSelector } from "../../../app/store/store";
 import { lastSeenText } from "../utils/format";
@@ -28,6 +32,8 @@ type Props = {
   /** a group call is going on in this chat */
   liveCall: boolean;
   onCall: (media: "audio" | "video") => void;
+  /** opens the search bar in the conversation (a one-to-one chat has no search button of its own) */
+  onSearch: () => void;
   onMessagePerson: (userId: number) => void;
   /** the messenger's root: the card is centred over the whole messenger (falls back to in place) */
   container?: HTMLElement | null;
@@ -62,8 +68,10 @@ const Detail: React.FC<{ icon: React.ReactNode; label: string; value?: string | 
 
 /* Details of the open chat as a card centred over the messenger (inside its window, not the page):
    the other person's profile, or a group's members with the admin actions. */
-const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, busy, liveCall, onCall, onMessagePerson, container }) => {
+const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, busy, liveCall, onCall, onSearch, onMessagePerson, container }) => {
   const [rename, { isLoading: renaming }] = useRenameChatGroupMutation();
+  const [setGroupPhoto] = useSetChatGroupPhotoMutation();
+  const [removeGroupPhoto] = useRemoveChatGroupPhotoMutation();
   const [addMembers, { isLoading: adding }] = useAddChatGroupMembersMutation();
   const [removeMember] = useRemoveChatGroupMemberMutation();
   const [setAdmin] = useSetChatGroupAdminMutation();
@@ -195,7 +203,22 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
             <div className="hdchat-info-body">
               <div className="hdchat-info-hero">
                 <span className="hdchat-info-avatar">
-                  <ChatAvatar name={c.title} group={isGroup} userId={other?.id} size={80} />
+                  {canAdmin ? (
+                    // group admins can change the group's photo
+                    <GroupPhoto
+                      conversationId={c.id}
+                      upload={(jpeg) => {
+                        const form = new FormData();
+                        form.append("photo", jpeg, "photo.jpg");
+                        return setGroupPhoto({ id: c.id, form }).unwrap();
+                      }}
+                      remove={() => removeGroupPhoto(c.id).unwrap()}
+                    >
+                      <ChatAvatar name={c.title} group conversationId={c.id} size={80} />
+                    </GroupPhoto>
+                  ) : (
+                    <ChatAvatar name={c.title} group={isGroup} userId={other?.id} conversationId={c.id} size={80} />
+                  )}
                 </span>
                 {editing ? (
                   <div className="hdchat-info-edit">
@@ -261,6 +284,11 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
                     </Tooltip>
                   </>
                 )}
+                <Tooltip title="Search in this chat">
+                  <button type="button" className="hdchat-info-action is-icon" onClick={onSearch} aria-label="Search in this chat">
+                    <Search size={17} />
+                  </button>
+                </Tooltip>
                 {canAdmin && (
                   <Tooltip title="Add people">
                     <button type="button" className="hdchat-info-action is-icon" onClick={() => setPicking(true)} aria-label="Add people">
@@ -359,3 +387,18 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
 };
 
 export default ChatInfoPanel;
+
+/** The group's avatar with the camera that changes its photo (group admins). */
+const GroupPhoto: React.FC<{
+  conversationId: number;
+  upload: (jpeg: Blob) => Promise<unknown>;
+  remove: () => Promise<unknown>;
+  children: React.ReactNode;
+}> = ({ conversationId, upload, remove, children }) => {
+  const photo = usePhoto({ group: true, conversationId });
+  return (
+    <PhotoChanger title="Group photo" label="Change group photo" hasPhoto={!!photo} upload={upload} remove={remove} badgeSize={28}>
+      {children}
+    </PhotoChanger>
+  );
+};

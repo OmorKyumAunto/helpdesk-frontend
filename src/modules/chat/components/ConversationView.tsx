@@ -623,7 +623,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
           <ArrowLeft size={19} />
         </button>
         <button type="button" className="hdchat-conv-who" onClick={() => setInfoOpen((v) => !v)} aria-label="Chat details" aria-expanded={infoOpen}>
-          <ChatAvatar name={headTitle} group={isGroup} userId={otherId} size={46} />
+          <ChatAvatar name={headTitle} group={isGroup} userId={otherId} conversationId={conversationId} size={46} />
           <span className="hdchat-conv-text">
             <span className="hdchat-conv-title">{headTitle}</span>
             <span className={`hdchat-conv-sub${typingNames.length ? " is-typing" : ""}${!isGroup && otherId && onlineMap[otherId] ? " is-online" : ""}`}>
@@ -654,18 +654,21 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
               </Tooltip>
             </>
           )}
-          <Tooltip title="Search in this chat">
-            <button
-              type="button"
-              className={`hdchat-icon-btn hdchat-round hdchat-soft${searchOpen ? " is-on" : ""}`}
-              onClick={() => setSearchOpen((v) => !v)}
-              disabled={!conv}
-              aria-label="Search in this chat"
-              aria-expanded={searchOpen}
-            >
-              <Search size={18} />
-            </button>
-          </Tooltip>
+          {/* a one-to-one chat searches from the contact info; groups keep the button here */}
+          {isGroup && (
+            <Tooltip title="Search in this chat">
+              <button
+                type="button"
+                className={`hdchat-icon-btn hdchat-round hdchat-soft${searchOpen ? " is-on" : ""}`}
+                onClick={() => setSearchOpen((v) => !v)}
+                disabled={!conv}
+                aria-label="Search in this chat"
+                aria-expanded={searchOpen}
+              >
+                <Search size={18} />
+              </button>
+            </Tooltip>
+          )}
           <Tooltip title={isGroup ? "Group info" : "Contact info"}>
             <button type="button" className={`hdchat-icon-btn hdchat-round hdchat-soft${infoOpen ? " is-on" : ""}`} onClick={() => setInfoOpen((v) => !v)} aria-label="Chat details" aria-expanded={infoOpen}>
               <Info size={19} />
@@ -706,7 +709,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
             <MessagesSkeleton />
           ) : messages.length === 0 ? (
             <div className="hdchat-empty-thread">
-              <ChatAvatar name={conv?.title} group={isGroup} size={64} />
+              <ChatAvatar name={conv?.title} group={isGroup} userId={otherId} conversationId={conversationId} size={64} />
               <p>{isGroup ? "Say hello to the group." : `Say hello to ${conv?.title?.split(" ")[0] || "them"}.`}</p>
             </div>
           ) : (
@@ -854,7 +857,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
                 .filter((p) => p.id !== myId)
                 .slice(0, 5)
                 .map((p) => (
-                  <ChatAvatar key={p.id} name={p.name} size={36} />
+                  <ChatAvatar key={p.id} name={p.name} userId={p.id} size={36} />
                 ))}
               {conv.participants.length - 1 > 5 && <span className="hdchat-confirm-more">+{conv.participants.length - 6}</span>}
             </div>
@@ -878,6 +881,10 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
         onCall={(media) => {
           setInfoOpen(false);
           startCall(media);
+        }}
+        onSearch={() => {
+          setInfoOpen(false);
+          setSearchOpen(true);
         }}
         onMessagePerson={onMessagePerson}
         container={overlayRoot}

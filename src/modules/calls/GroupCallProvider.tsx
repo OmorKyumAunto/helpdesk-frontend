@@ -1097,12 +1097,12 @@ const GroupCallCard: React.FC<{
                       {stack.slice(0, 2).map((m) => (
                         <span key={m.id} className="gcall-av is-mini">
                           <i className="gcall-speak" data-speak={m.id} />
-                          <ChatAvatar name={m.name} size={30} />
+                          <ChatAvatar name={m.name} userId={m.id} size={30} />
                         </span>
                       ))}
                       {stack.length === 0 && (
                         <span className="gcall-av is-mini">
-                          <ChatAvatar name={title} group size={30} />
+                          <ChatAvatar name={title} group conversationId={room?.conversation_id} size={30} />
                         </span>
                       )}
                     </span>
@@ -1136,7 +1136,7 @@ const GroupCallCard: React.FC<{
                         transition={{ type: "spring", stiffness: 420, damping: 24 }}
                       >
                         <i className="gcall-speak" data-speak={m.id} />
-                        <ChatAvatar name={m.name} size={34} />
+                        <ChatAvatar name={m.name} userId={m.id} size={34} />
                         {m.hand && state.phase === "active" && (
                           <span className="gcall-hand" aria-label={`${m.name} raised their hand`}>
                             ✋
@@ -1146,7 +1146,7 @@ const GroupCallCard: React.FC<{
                     ))}
                     {stack.length === 0 && (
                       <motion.span key="empty" className="gcall-av" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                        <ChatAvatar name={title} group size={34} />
+                        <ChatAvatar name={title} group conversationId={room?.conversation_id} size={34} />
                       </motion.span>
                     )}
                     {extra > 0 && (
@@ -1285,7 +1285,7 @@ const GroupCallCard: React.FC<{
                         >
                           <span className="gcall-av is-row">
                             <i className="gcall-speak" data-speak={m.id} />
-                            <ChatAvatar name={m.name} size={30} />
+                            <ChatAvatar name={m.name} userId={m.id} size={30} />
                           </span>
                           <span className="gcall-row-name">
                             {m.name}
@@ -1410,7 +1410,7 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
                 <TileVideo stream={stream} mirror={mine && !shares} />
               ) : (
                 <div className="gstage-avatar">
-                  <ChatAvatar name={m.name} size={state.expanded ? 96 : 64} />
+                  <ChatAvatar name={m.name} userId={m.id} size={state.expanded ? 96 : 64} />
                 </div>
               )}
               {m.hand && (

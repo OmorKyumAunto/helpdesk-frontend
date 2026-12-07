@@ -41,6 +41,7 @@ import { roleID } from "../../utils/helper";
 import AIAssistantDock from "../../modules/aiassistant/AIAssistantDock";
 // ── CHANGE 1: import chat inbox hook ──────────────────────────────────────────
 import ChatProviders from "../../modules/chat/ChatProviders";
+import { photoSrc, usePhoto } from "../../modules/chat/utils/photos";
 
 const { useBreakpoint } = Grid;
 const { Header, Sider, Content } = Layout;
@@ -158,6 +159,8 @@ const professionalStyles = {
 
 export const AppLayout = () => {
   const { data: profile, isLoading } = useGetMeQuery();
+  // my profile photo on the avatars below (the person icon without one, or if it can't load)
+  const myPhotoSrc = photoSrc(usePhoto({ me: true })) || undefined;
   const { token } = useSelector((state: RootState) => state.userSlice);
   const isValidUser = !!token && !!profile?.data;
   const [collapsed, setCollapsed] = useState(false);
@@ -874,6 +877,7 @@ export const AppLayout = () => {
                 >
                   <Avatar
                     size={24}
+                    src={myPhotoSrc}
                     icon={<UserOutlined style={{ fontSize: "12px" }} />}
                     style={{
                       backgroundColor: roleId === 3 ? "#10b981" : "#3b82f6",

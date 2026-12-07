@@ -144,7 +144,7 @@ const CallHistory: React.FC<{
                     onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpenChat(c.conversation_id)}
                     aria-label={`${c.title}, ${lineOf(c)}, ${inboxTime(c.created_at)}. Open the chat`}
                   >
-                    <ChatAvatar name={c.title} group={group} userId={c.person?.id} size={46} />
+                    <ChatAvatar name={c.title} group={group} userId={c.person?.id} conversationId={c.conversation_id} size={46} />
                     <div className="hdchat-item-body">
                       <div className="hdchat-item-top">
                         <span className="hdchat-item-title">{c.title}</span>

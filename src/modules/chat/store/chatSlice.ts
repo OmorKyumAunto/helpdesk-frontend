@@ -17,7 +17,18 @@ interface ChatState {
   lastSeenMap: Record<number, string | null>;
   /** conversation id -> user id -> read/delivered message ids */
   receiptsByConv: Record<number, Record<number, Pointers>>;
+  /** user id -> profile photo (null: initials), from what the server sent and live "chat:photo" events */
+  photoMap: Record<number, string | null>;
+  /** group chat id -> its photo (null: initials) */
+  groupPhotoMap: Record<number, string | null>;
+  /** employee code -> photo, for screens that only know the code (tasks, the address book) */
+  employeePhotoMap: Record<string, string | null>;
+  /** the signed-in person's user id (from /chat/me), for avatars of "me" */
+  myId: number | null;
 }
+
+export type PhotoNote = { id: number; photo?: string | null };
+export type EmployeePhotoNote = { code?: string | null; photo?: string | null };
 
 const initialState: ChatState = {
   connected: false,
@@ -28,6 +39,10 @@ const initialState: ChatState = {
   onlineMap: {},
   lastSeenMap: {},
   receiptsByConv: {},
+  photoMap: {},
+  groupPhotoMap: {},
+  employeePhotoMap: {},
+  myId: null,
 };
 
 const sortById = (list: IChatMessage[]) =>
@@ -191,6 +206,28 @@ const chatSlice = createSlice({
         delivered: Math.max(old.delivered, last_delivered_message_id, last_read_message_id),
       };
     },
+    /** Photos seen in the server's answers (people, chats); a missing photo field leaves what is known. */
+    notePhotos: (s, a: PayloadAction<{ people?: PhotoNote[]; groups?: PhotoNote[]; employees?: EmployeePhotoNote[] }>) => {
+      (a.payload.people || []).forEach((p) => {
+        if (p.id && p.photo !== undefined) s.photoMap[p.id] = p.photo || null;
+      });
+      (a.payload.groups || []).forEach((g) => {
+        if (g.id && g.photo !== undefined) s.groupPhotoMap[g.id] = g.photo || null;
+      });
+      (a.payload.employees || []).forEach((e) => {
+        const code = String(e.code ?? "").trim();
+        if (code && e.photo !== undefined) s.employeePhotoMap[code] = e.photo || null;
+      });
+    },
+    /** Someone changed or removed their photo ("chat:photo", or my own change). */
+    setPhoto: (s, a: PayloadAction<{ user_id: number; photo: string | null; employee_id?: string | null }>) => {
+      s.photoMap[a.payload.user_id] = a.payload.photo || null;
+      const code = String(a.payload.employee_id ?? "").trim();
+      if (code) s.employeePhotoMap[code] = a.payload.photo || null;
+    },
+    setMyId: (s, a: PayloadAction<number | null>) => {
+      s.myId = a.payload;
+    },
     resetChat: () => initialState,
   },
 });
@@ -213,6 +250,9 @@ export const {
   setPresence,
   updatePresence,
   setParticipants,
+  notePhotos,
+  setPhoto,
+  setMyId,
   applyReceipt,
   resetChat,
 } = chatSlice.actions;

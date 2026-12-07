@@ -12,6 +12,7 @@ import {
   FileTextOutlined,
 } from "@ant-design/icons";
 import styled, { keyframes } from "styled-components";
+import { PhotoFill } from "../../chat/utils/photos";
 
 /* ── Animation ───────────────────────────────────────────────────── */
 const fadeUp = keyframes`
@@ -366,7 +367,7 @@ const SingleTask = ({
               <CardHead><UserOutlined /><CardLabel>Assigned admin</CardLabel></CardHead>
               <CardBody>
                 <AdminRow>
-                  <AvatarCircle><UserOutlined /></AvatarCircle>
+                  <AvatarCircle><PhotoFill employeeId={user_employee_id}><UserOutlined /></PhotoFill></AvatarCircle>
                   <div>
                     <AdminName>{user_name || "N/A"}</AdminName>
                     <AdminId>ID: {user_employee_id || "N/A"}</AdminId>

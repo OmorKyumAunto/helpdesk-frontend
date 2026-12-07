@@ -1,10 +1,11 @@
 import React from "react";
 import { Users } from "lucide-react";
 import { useAppSelector } from "../../../app/store/store";
+import { PhotoImg, usePhoto } from "../utils/photos";
 
-/* Round initials avatar in a soft colour picked from the name (there are no profile photos).
-   People show a green dot while they are online; groups show a small group badge instead.
-   The `cv-avatar` class is shared with the call cards (modules/calls/CallOverlay.css). */
+/* Round avatar: the person's (or group's) photo when they have one, otherwise initials in a soft colour
+   picked from the name. People show a green dot while they are online; groups without a photo show a
+   small group badge. The `cv-avatar` class is shared with the call cards (modules/calls/CallOverlay.css). */
 
 const PALETTE: Array<[string, string]> = [
   ["#e7eefc", "#2f4f9e"],
@@ -34,14 +35,26 @@ type Props = {
   name?: string | null;
   size?: number;
   group?: boolean;
-  /** a person: shows the online dot from live presence */
+  /** a person: shows the online dot from live presence, and their photo */
   userId?: number | null;
+  /** a group: its photo */
+  conversationId?: number | null;
+  /** a person known only by their employee code */
+  employeeId?: string | null;
+  /** a photo address given directly (the live photo maps win when they know the person) */
+  photo?: string | null;
+  /** the signed-in person */
+  me?: boolean;
   className?: string;
 };
 
-const ChatAvatar: React.FC<Props> = ({ name, size = 44, group = false, userId, className }) => {
+const ChatAvatar: React.FC<Props> = ({ name, size = 44, group = false, userId, conversationId, employeeId, photo, me, className }) => {
   const [bg, ink] = PALETTE[hash(name || "?") % PALETTE.length];
   const online = useAppSelector((s) => (!group && userId ? !!s.chat.onlineMap[userId] : false));
+  const path = usePhoto({ userId, employeeId, conversationId, group, me, photo });
+  const [failed, setFailed] = React.useState(false);
+  React.useEffect(() => setFailed(false), [path]);
+  const showPhoto = !!path && !failed;
   const dot = Math.round(Math.min(14, Math.max(9, size * 0.26)));
   return (
     <span
@@ -64,8 +77,18 @@ const ChatAvatar: React.FC<Props> = ({ name, size = 44, group = false, userId, c
       }}
       aria-hidden="true"
     >
-      {initialsOf(name)}
-      {group && (
+      {showPhoto ? (
+        <PhotoImg
+          path={path}
+          size={size}
+          fallback={null}
+          onFail={() => setFailed(true)}
+          style={{ position: "absolute", inset: 0 }}
+        />
+      ) : (
+        initialsOf(name)
+      )}
+      {group && !showPhoto && (
         <i
           style={{
             position: "absolute",

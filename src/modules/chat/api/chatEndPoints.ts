@@ -13,6 +13,7 @@ import {
   IReceipt,
   IUnreadCount,
 } from "../types/chatTypes";
+import { notePhotos, setMyId, setPhoto } from "../store/chatSlice";
 
 /* /api/v1/chat/* — live updates arrive over the socket (see hooks/useChatRealtime.ts),
    which invalidates these tags. */
@@ -23,10 +24,40 @@ export const INBOX_PAGE = 10;
 export type InboxArgs = { limit: number; archived?: boolean; filter?: "unread" | "groups"; search?: string };
 const inboxTags = ["chat_inbox" as const, "chat_unread" as const];
 
+type Dispatch = (action: unknown) => unknown;
+type PersonLike = { id: number; photo?: string | null; employee_id?: string | null };
+
+/** Photos in the server's answers go to the shared photo maps, so every avatar of that person (or group)
+ *  shows them; objects without a photo field leave what is known. */
+const notePeople = (dispatch: Dispatch, people: Array<PersonLike | null | undefined>) => {
+  const list = people.filter((p): p is PersonLike => !!p && "photo" in p);
+  if (!list.length) return;
+  dispatch(
+    notePhotos({
+      people: list.map((p) => ({ id: p.id, photo: p.photo })),
+      employees: list.filter((p) => p.employee_id).map((p) => ({ code: p.employee_id, photo: p.photo })),
+    })
+  );
+};
+const noteConversations = (dispatch: Dispatch, list: IConversation[]) => {
+  dispatch(notePhotos({ groups: list.filter((c) => c.type === "group" && "photo" in c).map((c) => ({ id: c.id, photo: c.photo })) }));
+  notePeople(dispatch, list.map((c) => c.other_user as PersonLike | null));
+};
+
 export const chatEndPoint = api.injectEndpoints({
   endpoints: (build) => ({
     getChatMe: build.query<HTTPResponse<IChatPerson>, void>({
       query: () => ({ url: "/chat/me" }),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          if (!data?.data) return;
+          dispatch(setMyId(data.data.id));
+          notePeople(dispatch, [data.data]);
+        } catch {
+          /* the avatars keep their initials */
+        }
+      },
     }),
 
     // The chat list: the first `limit` chats (10, and 10 more as the list is scrolled), filtered and
@@ -37,6 +68,14 @@ export const chatEndPoint = api.injectEndpoints({
         params: { limit, ...(archived ? { archived: 1 } : {}), ...(filter ? { filter } : {}), ...(search ? { search } : {}) },
       }),
       providesTags: ["chat_inbox"],
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          noteConversations(dispatch, data?.data || []);
+        } catch {
+          /* nothing to note */
+        }
+      },
     }),
 
     getChatUnread: build.query<HTTPResponse<IUnreadCount>, void>({
@@ -47,11 +86,105 @@ export const chatEndPoint = api.injectEndpoints({
     getChatConversation: build.query<HTTPResponse<IConversationDetails>, number>({
       query: (id) => ({ url: `/chat/conversations/${id}` }),
       providesTags: (_r, _e, id) => convTag(id),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          if (!data?.data) return;
+          noteConversations(dispatch, [data.data]);
+          notePeople(dispatch, data.data.participants || []);
+        } catch {
+          /* nothing to note */
+        }
+      },
     }),
 
     getChatContacts: build.query<HTTPResponse<IChatPerson[]>, { search?: string; limit?: number }>({
       query: ({ search = "", limit = 30 }) => ({ url: "/chat/contacts", params: { search, limit } }),
       keepUnusedDataFor: 30,
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          notePeople(dispatch, data?.data || []);
+        } catch {
+          /* nothing to note */
+        }
+      },
+    }),
+
+    // photos of people known only by user id or employee code (see utils/photos.ts); everyone asked
+    // about is answered, null for "no photo"
+    lookupPhotos: build.query<
+      HTTPResponse<{ people: Record<string, string | null>; employees: Record<string, string | null> }>,
+      { ids: number[]; employees: string[] }
+    >({
+      query: ({ ids, employees }) => ({
+        url: "/photos/lookup",
+        params: { ...(ids.length ? { ids: ids.join(",") } : {}), ...(employees.length ? { employees: employees.join(",") } : {}) },
+      }),
+      keepUnusedDataFor: 0,
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        const { data } = await queryFulfilled; // a failure is handled by the caller (asked again later)
+        dispatch(
+          notePhotos({
+            people: Object.entries(data?.data?.people || {}).map(([id, photo]) => ({ id: Number(id), photo })),
+            employees: Object.entries(data?.data?.employees || {}).map(([code, photo]) => ({ code, photo })),
+          })
+        );
+      },
+    }),
+
+    // my profile photo: a square JPEG from the crop window, in "photo"; answers its address
+    setMyPhoto: build.mutation<HTTPResponse<{ photo: string | null }>, FormData>({
+      query: (form) => ({ url: "/photos/me", method: "PUT", body: form }),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled, getState }) {
+        try {
+          const { data } = await queryFulfilled;
+          const me = (getState() as unknown as { chat: { myId: number | null } }).chat.myId;
+          if (me) dispatch(setPhoto({ user_id: me, photo: data?.data?.photo || null }));
+        } catch {
+          /* the caller shows the error */
+        }
+      },
+    }),
+
+    removeMyPhoto: build.mutation<HTTPResponse<{ photo: null }>, void>({
+      query: () => ({ url: "/photos/me", method: "DELETE" }),
+      async onQueryStarted(_arg, { dispatch, queryFulfilled, getState }) {
+        try {
+          await queryFulfilled;
+          const me = (getState() as unknown as { chat: { myId: number | null } }).chat.myId;
+          if (me) dispatch(setPhoto({ user_id: me, photo: null }));
+        } catch {
+          /* the caller shows the error */
+        }
+      },
+    }),
+
+    // a group's photo (group admins); answers the chat with its new photo
+    setChatGroupPhoto: build.mutation<HTTPResponse<IConversationDetails>, { id: number; form: FormData }>({
+      query: ({ id, form }) => ({ url: `/chat/groups/${id}/photo`, method: "PUT", body: form }),
+      invalidatesTags: (_r, _e, a) => [...inboxTags, ...convTag(a.id)],
+      async onQueryStarted(a, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(notePhotos({ groups: [{ id: a.id, photo: data?.data?.photo ?? null }] }));
+        } catch {
+          /* the caller shows the error */
+        }
+      },
+    }),
+
+    removeChatGroupPhoto: build.mutation<HTTPResponse<IConversationDetails>, number>({
+      query: (id) => ({ url: `/chat/groups/${id}/photo`, method: "DELETE" }),
+      invalidatesTags: (_r, _e, id) => [...inboxTags, ...convTag(id)],
+      async onQueryStarted(id, { dispatch, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+          dispatch(notePhotos({ groups: [{ id, photo: null }] }));
+        } catch {
+          /* the caller shows the error */
+        }
+      },
     }),
 
     // fromId: everything from that message up to beforeId (to jump to a pinned or found message)
@@ -221,4 +354,8 @@ export const {
   useArchiveChatMutation,
   useDeleteChatForMeMutation,
   useDeleteChatMessageMutation,
+  useSetMyPhotoMutation,
+  useRemoveMyPhotoMutation,
+  useSetChatGroupPhotoMutation,
+  useRemoveChatGroupPhotoMutation,
 } = chatEndPoint;

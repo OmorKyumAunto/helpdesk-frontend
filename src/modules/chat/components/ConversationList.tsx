@@ -114,7 +114,7 @@ const ConversationList: React.FC<Props> = ({ conversations, loading, activeId, m
               onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen(c.id)}
               aria-current={c.id === activeId ? "true" : undefined}
             >
-              <ChatAvatar name={c.title} group={c.type === "group"} userId={c.other_user?.id} size={46} />
+              <ChatAvatar name={c.title} group={c.type === "group"} userId={c.other_user?.id} conversationId={c.id} size={46} />
               <div className="hdchat-item-body">
                 <div className="hdchat-item-top">
                   <span className="hdchat-item-title">{c.title}</span>

@@ -40,6 +40,7 @@ import {
 } from "../api/employeeEndPoint";
 import { IEmployee } from "../types/employeeTypes";
 import { avatarGradient, BRAND, getAvatarColor, getInitials, LINE, LINE_SOFT } from "../utils/avatar";
+import { PhotoFill } from "../../chat/utils/photos";
 
 const { Text } = Typography;
 
@@ -507,7 +508,7 @@ const EmployeeDetails = ({ employee }: { employee: IEmployee }) => {
               boxShadow: `0 6px 16px ${color.fg}45`,
             }}
           >
-            {getInitials(name)}
+            <PhotoFill employeeId={employee_id} photo={employee?.photo}>{getInitials(name)}</PhotoFill>
           </motion.div>
 
           <div style={{ flex: 1, minWidth: 200 }}>

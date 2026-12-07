@@ -123,7 +123,7 @@ const NewChatModal: React.FC<Props> = ({ open, mode, onClose, onOpened }) => {
             <div className="hdchat-chips" aria-label="People in the new group">
               {members.map((m) => (
                 <span key={m.id} className="hdchat-chip">
-                  <ChatAvatar name={m.name} size={24} />
+                  <ChatAvatar name={m.name} userId={m.id} size={24} />
                   <span className="hdchat-chip-name">{m.name}</span>
                   <button type="button" aria-label={`Remove ${m.name}`} onClick={() => toggle(m)}>
                     <X size={12} />
