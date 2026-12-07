@@ -190,12 +190,13 @@ const AssetsList = ({
           <div className="asset-toolbar">
             <div>
               <Input
-                style={{ width: 160 }}
+                style={{ width: 230 }}
+                allowClear
                 prefix={<SearchOutlined />}
                 onChange={(e) =>
                   setFilter({ ...filter, key: e.target.value, offset: 0 })
                 }
-                placeholder="Search..."
+                placeholder="Search model, serial, PO no"
               />
             </div>
             <Select

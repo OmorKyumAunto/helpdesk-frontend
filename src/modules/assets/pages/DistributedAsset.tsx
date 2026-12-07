@@ -136,13 +136,14 @@ const DistributedAsset = () => {
         }}
       >
         <div className="asset-toolbar">
-          <div style={{ width: "160px" }}>
+          <div style={{ width: "250px" }}>
             <Input
+              allowClear
               prefix={<SearchOutlined />}
               onChange={(e) =>
                 setFilter({ ...filter, key: e.target.value, offset: 0 })
               }
-              placeholder="Search..."
+              placeholder="Search ID, name, serial, PO no"
             />
           </div>
           {/* Full category list — the chip rail below only carries the

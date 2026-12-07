@@ -95,26 +95,19 @@ const professionalStyles = {
     boxShadow: "0 2px 4px rgba(0, 0, 0, 0.02)",
     transform: "scale(1)",
   },
-  profileButton: {
-    background: "#ffffff",
-    color: "#000000",
-    border: "1px solid rgba(0, 0, 0, 0.1)",
-    borderRadius: "12px",
-    height: "2.5rem",
-    padding: "0 14px",
-    fontSize: "0.8125rem",
-    fontWeight: 600,
-    boxShadow: "0 2px 6px rgba(0, 0, 0, 0.08)",
-    transition: "transform 0.3s ease, box-shadow 0.3s ease",
-    transform: "scale(1)",
+  // Top-right profile: a bare round avatar (no pill), same height as the
+  // other header buttons.
+  avatarButton: {
+    padding: 0,
+    margin: "0 2px 0 4px",
+    border: "none",
+    background: "transparent",
+    borderRadius: "50%",
+    lineHeight: 0,
+    cursor: "pointer",
     display: "flex",
     alignItems: "center",
-    gap: "8px",
-  },
-  profileButtonHover: {
-    transform: "scale(1.05)",
-    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.12)",
-    borderColor: "rgba(0, 0, 0, 0.2)",
+    transition: "transform 0.2s ease",
   },
   headerButtonHover: {
     transform: "scale(1.08)",
@@ -852,42 +845,33 @@ export const AppLayout = () => {
                   boxShadow: "0 4px 16px rgba(0, 0, 0, 0.08)",
                 }}
               >
-                <Button
-                  style={{
-                    ...professionalStyles.headerButton,
-                    ...professionalStyles.profileButton,
-                    height: "2rem",
-                    padding: "0 0.75rem",
-                    fontSize: "0.75rem",
-                  }}
+                {/* Just the avatar: no pill around it. A real <button> so the
+                    popover opens from the keyboard too. */}
+                <button
+                  type="button"
+                  aria-label="Open profile menu"
+                  style={professionalStyles.avatarButton}
                   onMouseEnter={(e) => {
-                    if (!gridBreak.xs)
-                      Object.assign(
-                        e.currentTarget.style,
-                        professionalStyles.profileButtonHover,
-                      );
+                    if (!gridBreak.xs) e.currentTarget.style.transform = "scale(1.06)";
                   }}
                   onMouseLeave={(e) => {
-                    if (!gridBreak.xs)
-                      Object.assign(
-                        e.currentTarget.style,
-                        professionalStyles.profileButton,
-                      );
+                    e.currentTarget.style.transform = "scale(1)";
                   }}
                 >
                   <Avatar
-                    size={24}
+                    size={32}
                     src={myPhotoSrc}
-                    icon={<UserOutlined style={{ fontSize: "12px" }} />}
+                    icon={<UserOutlined style={{ fontSize: "16px" }} />}
                     style={{
                       backgroundColor: roleId === 3 ? "#10b981" : "#3b82f6",
+                      boxShadow:
+                        "0 0 0 2px #ffffff, 0 2px 8px rgba(15, 23, 42, 0.18)",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      fontSize: "0.625rem",
                     }}
                   />
-                </Button>
+                </button>
               </Popover>
             </Space>
           </div>
