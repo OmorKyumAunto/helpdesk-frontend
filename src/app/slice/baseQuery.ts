@@ -84,6 +84,8 @@ export const baseQueryWithReAuth: BaseQueryFn<
   if (isSessionExpired(result?.error)) {
     const hadToken = (api.getState() as RootState).userSlice.token;
     if (hadToken) {
+      // this browser stops getting that person's notifications (loaded on demand: webPush imports this file)
+      void import("../../modules/webpush/webPush").then((m) => m.forgetPushOnLogout()).catch(() => {});
       api.dispatch(setLogout());
     }
   }

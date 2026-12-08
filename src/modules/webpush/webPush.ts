@@ -18,6 +18,7 @@ const VAPID_KEY = "BNaXd0fZwp9POPm2lraKj0CBh4T38_ohd8U-J9-HhSz-fCrVpXe2X_GCsRTy8
 const SW_URL = "/push-sw.js";
 const TOKEN_KEY = "dbl_push_token"; // the token this browser registered last
 const DEVICE_KEY = "dbl_push_device";
+const OWNER_KEY = "dbl_push_owner"; // whose notifications this browser is registered for
 const SNOOZE_KEY = "dbl_push_prompt_snooze";
 
 /**
@@ -73,6 +74,24 @@ const worker = () => {
   return registration;
 };
 
+/** This browser's id on the server's device list while it gets notifications. The call screens send it
+    when they ring on screen, so the server sends this browser no "… is calling you" notification. */
+export const pushDeviceId = () => (localStorage.getItem(TOKEN_KEY) ? localStorage.getItem(DEVICE_KEY) : null);
+
+/** Ends this browser's push subscription: nothing arrives here until someone signs in with notifications
+    on. The server forgets the old token the first time a push to it fails. */
+const dropSubscription = async () => {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(OWNER_KEY);
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    await sub?.unsubscribe();
+  } catch {
+    /* already gone */
+  }
+};
+
 const deviceId = () => {
   let id = localStorage.getItem(DEVICE_KEY);
   if (!id) {
@@ -105,13 +124,18 @@ const register = async () => {
   if (!token) throw new Error("no push token");
   await devices("POST", { token, platform: applePush() ? "web-apple" : "web", device_id: deviceId(), device_info: deviceInfo() });
   localStorage.setItem(TOKEN_KEY, token);
+  if (employeeId) localStorage.setItem(OWNER_KEY, employeeId);
 };
 
 /** After sign-in (and on every visit): works out the state and keeps this browser registered when on. */
 export const syncPush = async (who: string) => {
-  employeeId = who;
+  employeeId = String(who);
+  // someone else signed in on this browser: the last person's notifications stop here
+  const owner = localStorage.getItem(OWNER_KEY);
+  if (owner && owner !== employeeId) await dropSubscription();
   const next = await work();
   setState(next);
+  if (next === "off" || next === "blocked") await dropSubscription(); // off for this person: nobody's arrive
   if (next !== "on") return;
   try {
     await register();
@@ -157,11 +181,14 @@ export const turnOffPush = async () => {
   setState(await work());
 };
 
-/** Signing out: take this browser off the server while the sign-in still works. */
+/** Signing out (the button, or a sign-in that ran out): this browser stops getting this person's
+    notifications. The button: the server forgets this browser. A sign-in that ran out can't ask the
+    server, so the push subscription ends instead. */
 export const forgetPushOnLogout = () => {
   const token = localStorage.getItem(TOKEN_KEY);
   const auth = localStorage.getItem(TOKEN);
-  if (token && auth) devices("DELETE", { token }, auth).catch(() => {});
+  if (token && auth) devices("DELETE", { token }, auth).catch(() => dropSubscription());
+  else if (token) void dropSubscription();
 };
 
 /** The "Turn on notifications" card: hidden for a week after "Not now". */

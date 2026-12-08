@@ -17,6 +17,7 @@ import { CallView, useAutoWindow } from "./useCallView";
 import { usePillDrag } from "./usePillDrag";
 import { socket } from "../../hooks/socket";
 import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
+import { pushDeviceId } from "../webpush/webPush";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { CALL_UPGRADED_EVENT, CallUpgradedDetail } from "./callUpgrade";
 import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
@@ -739,6 +740,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setState({ ...IDLE, phase: "incoming", room });
       playRingtone();
       flashTitle(`📞 ${room.started_by.name} started a group call…`);
+      // on screen here: the server sends this browser no notification
+      socket.emit("gcall:ringing", { call_id: room.call_id, device_id: pushDeviceId(), on_screen: document.visibilityState === "visible" });
     };
     incomingRef.current = onIncoming;
 

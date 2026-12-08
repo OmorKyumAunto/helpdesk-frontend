@@ -18,6 +18,7 @@ import { useMicLevel } from "./micLevel";
 import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, useRemoteControl } from "./RemoteControl";
 import { socket } from "../../hooks/socket";
 import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
+import { pushDeviceId } from "../webpush/webPush";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { playCalling, playEndTone, playRingback, playRingtone, stopTones } from "./callTones";
 import {
@@ -771,7 +772,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setState({ ...IDLE, phase: "incoming", callId: p.call_id, peer: p.caller, conversationId: p.conversation_id, media: p.media === "video" ? "video" : "audio", view: p.media === "video" ? "window" : "pill" });
       playRingtone();
       flashTitle(`📞 ${p.caller.name} is calling…`);
-      socket.emit("call:ringing", { call_id: p.call_id }); // the caller sees "Ringing…"
+      // the caller sees "Ringing…"; on screen here: the server sends this browser no notification
+      socket.emit("call:ringing", { call_id: p.call_id, device_id: pushDeviceId(), on_screen: document.visibilityState === "visible" });
     };
     incomingRef.current = onIncoming;
 

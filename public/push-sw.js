@@ -5,8 +5,9 @@
    fetch handling.
 
    Apple (iPhone, iPad, Safari on a Mac) takes notifications away from a site that receives a push
-   without showing one, so there every push is shown. Other browsers skip a chat or call notification
-   when a DBL Connect window is open and in front, because that window already shows it.
+   without showing one, so there every push is shown. Other browsers skip a chat notification when a
+   DBL Connect window is open and in front, and a call when one is on screen: that window shows it.
+   (The server already leaves out browsers whose open tab rings on screen; this is the fallback.)
 
    Calls: "… is calling you" (the chat's tag, so "Missed voice call" replaces it). Showing it tells the
    server it rings here (the caller sees "Ringing…"). Computers get Answer / Decline buttons and keep it
@@ -50,7 +51,7 @@ const windowsInFront = async () => {
 
 const incomingCall = async (d) => {
   const { windows, inFront } = await windowsInFront();
-  if (!APPLE && inFront) return; // the open window rings by itself
+  if (!APPLE && windows.some((w) => w.visibilityState === "visible")) return; // a window on screen rings by itself
   if (d.call_type !== "group") callLink("ringing", d.decline_token);
   const tag = d.tag || `call-${d.call_id}`;
   await self.registration.showNotification(d.title || d.caller_name || "Incoming call", {
