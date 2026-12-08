@@ -3,11 +3,12 @@ import { Col, Divider, Form, Image, Input, Row } from "antd";
 import { motion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
 import { useLoginMutation } from "../../app/api/api";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import FirstLoginPassword, { FirstLoginSetup } from "../components/FirstLoginPassword";
 import logo from "../../assets/logo.png";
 import itlogo from "../../assets/itlogo.png";
 import googleplay from "../../assets/googleplay.png";
+import { GET_APP_PARAM, IphoneBadge, IphoneSteps, IphoneTip, PhoneQr, PLAY_STORE_URL, isAndroid, isInstalledApp, isIOS } from "../components/IphoneInstall";
 import SubmitButton from "../../components/submitButton/SubmitButton";
 import "./Login.css";
 
@@ -36,13 +37,35 @@ export const Login = () => {
       });
   };
 
+  // Getting the app: iPhone sees an iPhone badge + a tip (no App Store build: it adds this site to
+  // the Home Screen), Android sees Google Play, a computer sees both + a QR code for the phone.
+  const [iphoneHelp, setIphoneHelp] = useState(false);
+  const installedApp = isInstalledApp();
+  const onIOS = isIOS();
+  const onAndroid = isAndroid();
+  const onComputer = !onIOS && !onAndroid;
+
+  // Opened from the computer's QR code: take the phone on to the right place, once.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get(GET_APP_PARAM) !== "1") return;
+    params.delete(GET_APP_PARAM);
+    const rest = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
+    if (installedApp) return;
+    if (onAndroid) window.location.href = PLAY_STORE_URL;
+    else if (onIOS) setIphoneHelp(true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handlePlayStoreClick = () => {
-    window.open("https://play.google.com/store/apps/details?id=com.dblgroup.dbl_helpdesk", "_blank");
+    window.open(PLAY_STORE_URL, "_blank");
   };
 
   return (
     <>
       <FirstLoginPassword setup={setup} onClose={() => setSetup(null)} />
+      <IphoneSteps open={iphoneHelp} onClose={() => setIphoneHelp(false)} />
+      {onIOS && !installedApp && <IphoneTip onMore={() => setIphoneHelp(true)} />}
       <motion.div
         className="login-container"
         initial={{ opacity: 0 }}
@@ -400,37 +423,46 @@ export const Login = () => {
                       </span>
                     </div>
                   </Col>
-                  {/* Google Play Store Button */}
+                  {/* Getting the app (hidden inside the installed iPhone app) */}
+                  {!installedApp && (
                   <Col xs={24}>
                     <div
                       style={{
                         display: "flex",
-                        justifyContent: "center",
+                        flexDirection: "column",
+                        gap: 14,
                         alignItems: "center",
                         marginTop: "15px",
                         paddingTop: "15px",
                         borderTop: "1px solid rgba(59, 130, 246, 0.2)",
                       }}
                     >
-                      <div
-                        onClick={handlePlayStoreClick}
-                        style={{
-                          cursor: "pointer",
-                          transform: "scale(1)",
-                          transition: "transform 0.3s ease",
-                        }}
-                        onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.05)")}
-                        onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
-                      >
-                        <Image
-                          src={googleplay}
-                          preview={false}
-                          height={35}
-                          alt="Get it on Google Play"
-                        />
+                      {onComputer && <PhoneQr />}
+                      <div style={{ display: "flex", gap: 10, justifyContent: "center", alignItems: "center" }}>
+                        {!onIOS && (
+                        <div
+                          onClick={handlePlayStoreClick}
+                          style={{
+                            cursor: "pointer",
+                            transform: "scale(1)",
+                            transition: "transform 0.3s ease",
+                          }}
+                          onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.05)")}
+                          onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
+                        >
+                          <Image
+                            src={googleplay}
+                            preview={false}
+                            height={35}
+                            alt="Get it on Google Play"
+                          />
+                        </div>
+                        )}
+                        {!onAndroid && <IphoneBadge onClick={() => setIphoneHelp(true)} />}
                       </div>
                     </div>
                   </Col>
+                  )}
                 </Row>
               </Form>
             </div>

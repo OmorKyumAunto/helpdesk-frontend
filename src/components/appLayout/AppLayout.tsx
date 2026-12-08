@@ -480,21 +480,8 @@ export const AppLayout = () => {
                 }
               }}
             >
-              <Space align="center" size={12}>
-                <Avatar
-                  size={36}
-                  icon={<UserOutlined />}
-                  style={{
-                    background:
-                      roleId === 3
-                        ? "linear-gradient(135deg, #10b981 0%, #059669 100%)"
-                        : "linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)",
-                    fontSize: "0.875rem",
-                    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.15)",
-                    border: "2px solid rgba(255, 255, 255, 0.8)",
-                  }}
-                />
-                <div>
+              {/* name + role only, centred: no avatar in the sidebar card (user's choice) */}
+              <div style={{ textAlign: "center" }}>
                   <Text
                     style={{
                       color: "#1e293b",
@@ -535,8 +522,7 @@ export const AppLayout = () => {
                       "❓ Unknown"
                     )}
                   </Text>
-                </div>
-              </Space>
+              </div>
             </div>
           )}
 
@@ -611,21 +597,8 @@ export const AppLayout = () => {
                 margin: "0 12px 12px",
               }}
             >
-              <Space align="center" size={12}>
-                <Avatar
-                  size={36}
-                  icon={<UserOutlined />}
-                  style={{
-                    background:
-                      roleId === 3
-                        ? "linear-gradient(135deg, #10b981 0%, #059669 100%)"
-                        : "linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)",
-                    fontSize: "0.875rem",
-                    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.15)",
-                    border: "2px solid rgba(255, 255, 255, 0.8)",
-                  }}
-                />
-                <div>
+              {/* name + role only, centred: no avatar in the sidebar card (user's choice) */}
+              <div style={{ textAlign: "center" }}>
                   <Text
                     style={{
                       color: "#1e293b",
@@ -655,12 +628,18 @@ export const AppLayout = () => {
                       "⚡ Admin"
                     ) : roleId === 3 ? (
                       "👤 User"
+                    ) : roleId === 4 ? (
+                      <span>
+                        <span style={{ position: "relative", top: "-1.5px" }}>
+                          👑
+                        </span>{" "}
+                        Unit Super Admin
+                      </span>
                     ) : (
                       "❓ Unknown"
                     )}
                   </Text>
-                </div>
-              </Space>
+              </div>
             </div>
           )}
           <Menu
