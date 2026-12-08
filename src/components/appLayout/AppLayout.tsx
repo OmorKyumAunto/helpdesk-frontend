@@ -39,6 +39,9 @@ import { useGetMeQuery } from "../../app/api/userApi";
 import logo from "../../assets/logo.png";
 import { roleID } from "../../utils/helper";
 import AIAssistantDock from "../../modules/aiassistant/AIAssistantDock";
+import PushBridge from "../../modules/webpush/PushBridge";
+import { NotificationsPrompt, NotificationsRow } from "../../modules/webpush/NotificationsUI";
+import { forgetPushOnLogout } from "../../modules/webpush/webPush";
 // ── CHANGE 1: import chat inbox hook ──────────────────────────────────────────
 import ChatProviders from "../../modules/chat/ChatProviders";
 import { photoSrc, usePhoto } from "../../modules/chat/utils/photos";
@@ -230,6 +233,7 @@ export const AppLayout = () => {
   );
 
   const handleLogout = () => {
+    forgetPushOnLogout(); // before the sign-in is cleared: this browser stops getting this person's notifications
     dispatch(setLogout());
     dispatch(api.util.resetApiState());
     navigate("/login");
@@ -368,6 +372,10 @@ export const AppLayout = () => {
         <Menu.Item key="profile" icon={<UserOutlined />}>
           <Link to="/setting/profile">Profile Settings</Link>
         </Menu.Item>
+      </Menu>
+      {/* notifications on this computer / iPhone: on or off (hidden on Android, which has the app) */}
+      <NotificationsRow />
+      <Menu selectable={false} style={{ border: "none", fontSize: "0.875rem" }}>
         <Menu.Divider />
         <Menu.Item
           key="logout"
@@ -930,6 +938,12 @@ export const AppLayout = () => {
       `}</style>
 
       {!isLoading && isValidUser && <AIAssistantDock />}
+      {!isLoading && isValidUser && (
+        <>
+          <PushBridge employeeId={employee_id} />
+          <NotificationsPrompt narrow={!!gridBreak.xs} />
+        </>
+      )}
     </Layout>
     </ChatProviders>
   );
