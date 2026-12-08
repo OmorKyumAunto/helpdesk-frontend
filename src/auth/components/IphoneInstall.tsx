@@ -6,10 +6,10 @@ import { Modal, QRCode } from "antd";
 
 export const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.dblgroup.dbl_helpdesk";
 
-/** Where the computer's QR code sends a phone: this login page, marked so it can take the phone on
-    (Android to Google Play, iPhone to the Add to Home Screen steps). */
-export const GET_APP_PARAM = "app";
-export const getAppUrl = () => `${window.location.origin}/login?${GET_APP_PARAM}=1`;
+/** Where the computer's QR code sends a phone: public/get-app.html, a plain page that works whether or
+    not that phone is signed in (the login page sends signed-in visitors straight to the dashboard).
+    Android goes on to Google Play; iPhone gets the Add to Home Screen steps. */
+export const getAppUrl = () => `${window.location.origin}/get-app.html`;
 
 export const isIOS = () =>
   /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
@@ -93,13 +93,16 @@ export const IphoneSteps = ({ open, onClose }: { open: boolean; onClose: () => v
 );
 
 /** A badge the same height as the Google Play one: "Install on / iPhone". */
-export const IphoneBadge = ({ onClick, height = 35 }: { onClick: () => void; height?: number }) => (
+export const IphoneBadge = ({ onClick, height = 35, block = false }: { onClick: () => void; height?: number; block?: boolean }) => (
   <button
     type="button"
     onClick={onClick}
     aria-label="Install on iPhone"
     style={{
       height,
+      width: block ? "100%" : undefined,
+      justifyContent: "center",
+      boxSizing: "border-box",
       padding: "0 12px 0 9px",
       borderRadius: 6,
       border: "1px solid #a6a6a6",
@@ -164,15 +167,42 @@ export const IphoneTip = ({ onMore }: { onMore: () => void }) => {
   );
 };
 
-/** On a computer: a QR code to open DBL Connect on a phone. */
-export const PhoneQr = () => (
-  <div style={{ display: "flex", alignItems: "center", gap: 14, width: "100%", maxWidth: 300 }}>
-    <div style={{ flex: "0 0 auto", padding: 4, borderRadius: 10, background: "#fff", border: "1px solid #E2E8F0" }}>
-      <QRCode value={getAppUrl()} size={92} bordered={false} errorLevel="H" icon="/apple-touch-icon.png" iconSize={22} type="svg" style={{ padding: 0 }} />
-    </div>
-    <div style={{ fontSize: 12.5, lineHeight: 1.45, color: "#475569", textAlign: "left" }}>
-      <div style={{ fontSize: 14, fontWeight: 600, color: "#1E3A8A", marginBottom: 2 }}>Get DBL Connect on your phone</div>
-      Scan with your phone camera. Android opens Google Play; iPhone shows how to add it to the Home Screen.
-    </div>
-  </div>
+const QrImage = ({ size }: { size: number }) => (
+  <QRCode value={getAppUrl()} size={size} bordered={false} errorLevel="H" icon="/apple-touch-icon.png" iconSize={Math.round(size * 0.24)} type="svg" style={{ padding: 0 }} />
 );
+
+const BADGE_H = 36;
+const BADGE_GAP = 8;
+
+/** On a computer: a short centred line, then the QR code for a phone with both badges stacked beside
+    it. The code's frame is exactly as tall as the two badges, and the two badges are the same width. */
+export const QrRow = ({ playBadge, onIphone }: { playBadge: (height: number) => React.ReactNode; onIphone: () => void }) => {
+  const box = BADGE_H * 2 + BADGE_GAP;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+      <span style={{ fontSize: 12.5, lineHeight: "16px", color: "#64748B" }}>Get the app: scan with your phone or tap a badge</span>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div
+          style={{
+            width: box,
+            height: box,
+            boxSizing: "border-box",
+            padding: 4,
+            borderRadius: 8,
+            border: "1px solid #E2E8F0",
+            background: "#fff",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <QrImage size={box - 10} />
+        </div>
+        <div style={{ display: "grid", gridAutoRows: BADGE_H, rowGap: BADGE_GAP, justifyItems: "center" }}>
+          {playBadge(BADGE_H)}
+          <IphoneBadge onClick={onIphone} height={BADGE_H} block />
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -3,12 +3,12 @@ import { Col, Divider, Form, Image, Input, Row } from "antd";
 import { motion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
 import { useLoginMutation } from "../../app/api/api";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import FirstLoginPassword, { FirstLoginSetup } from "../components/FirstLoginPassword";
 import logo from "../../assets/logo.png";
 import itlogo from "../../assets/itlogo.png";
 import googleplay from "../../assets/googleplay.png";
-import { GET_APP_PARAM, IphoneBadge, IphoneSteps, IphoneTip, PhoneQr, PLAY_STORE_URL, isAndroid, isInstalledApp, isIOS } from "../components/IphoneInstall";
+import { IphoneBadge, IphoneSteps, IphoneTip, PLAY_STORE_URL, QrRow, isAndroid, isInstalledApp, isIOS } from "../components/IphoneInstall";
 import SubmitButton from "../../components/submitButton/SubmitButton";
 import "./Login.css";
 
@@ -45,21 +45,20 @@ export const Login = () => {
   const onAndroid = isAndroid();
   const onComputer = !onIOS && !onAndroid;
 
-  // Opened from the computer's QR code: take the phone on to the right place, once.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get(GET_APP_PARAM) !== "1") return;
-    params.delete(GET_APP_PARAM);
-    const rest = params.toString();
-    window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
-    if (installedApp) return;
-    if (onAndroid) window.location.href = PLAY_STORE_URL;
-    else if (onIOS) setIphoneHelp(true);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
   const handlePlayStoreClick = () => {
     window.open(PLAY_STORE_URL, "_blank");
   };
+
+  const playBadge = (height: number) => (
+    <div
+      onClick={handlePlayStoreClick}
+      style={{ cursor: "pointer", transform: "scale(1)", transition: "transform 0.3s ease", lineHeight: 0 }}
+      onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.05)")}
+      onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
+    >
+      <Image src={googleplay} preview={false} height={height} alt="Get it on Google Play" />
+    </div>
+  );
 
   return (
     <>
@@ -437,29 +436,14 @@ export const Login = () => {
                         borderTop: "1px solid rgba(59, 130, 246, 0.2)",
                       }}
                     >
-                      {onComputer && <PhoneQr />}
-                      <div style={{ display: "flex", gap: 10, justifyContent: "center", alignItems: "center" }}>
-                        {!onIOS && (
-                        <div
-                          onClick={handlePlayStoreClick}
-                          style={{
-                            cursor: "pointer",
-                            transform: "scale(1)",
-                            transition: "transform 0.3s ease",
-                          }}
-                          onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.05)")}
-                          onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
-                        >
-                          <Image
-                            src={googleplay}
-                            preview={false}
-                            height={35}
-                            alt="Get it on Google Play"
-                          />
+                      {onComputer ? (
+                        <QrRow playBadge={playBadge} onIphone={() => setIphoneHelp(true)} />
+                      ) : (
+                        <div style={{ display: "flex", gap: 10, justifyContent: "center", alignItems: "center" }}>
+                          {!onIOS && playBadge(35)}
+                          {!onAndroid && <IphoneBadge onClick={() => setIphoneHelp(true)} />}
                         </div>
-                        )}
-                        {!onAndroid && <IphoneBadge onClick={() => setIphoneHelp(true)} />}
-                      </div>
+                      )}
                     </div>
                   </Col>
                   )}
