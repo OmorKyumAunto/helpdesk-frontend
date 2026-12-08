@@ -8,8 +8,8 @@ import { isAndroid, isInstalledApp, isIOS } from "../../auth/components/IphoneIn
 /* Notifications on the website: the iPhone Home Screen app and computers (Android has the app).
 
    Turning them on registers this browser with the server as a "web" device (POST /chat/devices);
-   the server then sends it what the Android app gets, except ringing calls: new tickets and ticket
-   updates, chat messages, reactions and missed calls. public/push-sw.js shows them.
+   the server then sends it what the Android app gets: new tickets and ticket updates, chat messages,
+   reactions, incoming and missed calls. public/push-sw.js shows them.
    Turning them off removes this browser from the server and stops its push subscription.
    Signing out removes it from the server too, so the next person on this computer doesn't get them. */
 
@@ -48,6 +48,13 @@ export const devicePlace = () =>
 
 // Off is remembered per person, so one person turning it off doesn't turn it off for the next.
 const offKey = () => `dbl_push_off_${employeeId || "me"}`;
+
+/** Apple's push service (iPhone/iPad Home Screen app, Safari on a Mac): the server sends it only pushes
+    that always show something, because Apple takes notifications away otherwise. */
+const applePush = () => {
+  const ua = navigator.userAgent;
+  return isIOS() || (/Macintosh/.test(ua) && /Safari\//.test(ua) && !/Chrome|Edg|Firefox|OPR/.test(ua));
+};
 
 const browserCanPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
@@ -96,7 +103,7 @@ const devices = async (method: "POST" | "DELETE", body: object, auth = localStor
 const register = async () => {
   const token = await getToken(getMessaging(app), { vapidKey: VAPID_KEY, serviceWorkerRegistration: await worker() });
   if (!token) throw new Error("no push token");
-  await devices("POST", { token, platform: "web", device_id: deviceId(), device_info: deviceInfo() });
+  await devices("POST", { token, platform: applePush() ? "web-apple" : "web", device_id: deviceId(), device_info: deviceInfo() });
   localStorage.setItem(TOKEN_KEY, token);
 };
 

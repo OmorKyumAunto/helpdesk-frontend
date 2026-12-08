@@ -16,6 +16,7 @@ import CardViewButtons from "./CardViewButtons";
 import { CallView, useAutoWindow } from "./useCallView";
 import { usePillDrag } from "./usePillDrag";
 import { socket } from "../../hooks/socket";
+import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { CALL_UPGRADED_EVENT, CallUpgradedDetail } from "./callUpgrade";
 import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
@@ -162,6 +163,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [state, setState] = useState<GroupState>(IDLE);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const incomingRef = useRef<((room: GroupRoom) => void) | null>(null); // for a tapped call notification
   const pillPos = useRef({ x: 0, y: 0 }); // where the call pill was dragged (kept while it changes size)
   const [rooms, setRooms] = useState<Record<number, GroupRoom>>({});
   const roomsRef = useRef(rooms);
@@ -738,6 +740,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       playRingtone();
       flashTitle(`📞 ${room.started_by.name} started a group call…`);
     };
+    incomingRef.current = onIncoming;
 
     const onRingStop = (p: { call_id: string }) => {
       const s = stateRef.current;
@@ -921,6 +924,32 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     // handlers read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A tapped "… started a group call" notification (pickup.ts): ask the server, then ring here like a
+  // live gcall:incoming (or join at once).
+  const joinRef = useRef(join);
+  joinRef.current = join;
+  useEffect(() => {
+    const onPickup = (e: Event) => {
+      const { callId, answer } = (e as CustomEvent<PickupDetail>).detail || {};
+      if (!callId || !callId.startsWith("g-")) return;
+      const ask = () =>
+        socket.timeout(8000).emit("gcall:status", { call_id: callId }, (err: unknown, res?: { ok: boolean; state?: string; room?: GroupRoom }) => {
+          if (err) return;
+          const mine = stateRef.current.room?.call_id === callId;
+          if (!res?.ok || res.state !== "ringing" || !res.room) {
+            if (!mine && res?.state !== "joined") message.info("That call has ended.");
+            return;
+          }
+          if (!mine) incomingRef.current?.(res.room);
+          if (answer) window.setTimeout(() => joinRef.current(callId), 300); // once the room is known
+        });
+      if (socket.connected) ask();
+      else socket.once("connect", ask);
+    };
+    window.addEventListener(CALL_PICKUP_EVENT, onPickup);
+    return () => window.removeEventListener(CALL_PICKUP_EVENT, onPickup);
   }, []);
 
   // leave if the page is closed mid-call

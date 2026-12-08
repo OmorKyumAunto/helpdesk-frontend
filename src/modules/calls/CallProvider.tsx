@@ -17,6 +17,7 @@ import { usePillDrag } from "./usePillDrag";
 import { useMicLevel } from "./micLevel";
 import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, useRemoteControl } from "./RemoteControl";
 import { socket } from "../../hooks/socket";
+import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { playCalling, playEndTone, playRingback, playRingtone, stopTones } from "./callTones";
 import {
@@ -154,6 +155,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [state, setState] = useState<CallState>(IDLE);
   const stateRef = useRef(state);
   stateRef.current = state;
+  // for a tapped call notification (see the pick-up effect below)
+  const incomingRef = useRef<((p: { call_id: string; conversation_id: number; media?: Media; caller: Peer }) => void) | null>(null);
   const pillPos = useRef({ x: 0, y: 0 }); // where the call pill was dragged (kept while it changes size)
 
   const callIdRef = useRef<string | null>(null);
@@ -770,6 +773,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       flashTitle(`📞 ${p.caller.name} is calling…`);
       socket.emit("call:ringing", { call_id: p.call_id }); // the caller sees "Ringing…"
     };
+    incomingRef.current = onIncoming;
 
     // their phone or browser is ringing now
     const onRinging = (p: { call_id: string }) => {
@@ -921,6 +925,38 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     // handlers read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A tapped "… is calling you" notification (pickup.ts): this browser wasn't open when the call came,
+  // so it asks the server, then shows the answer screen like a live call:incoming (or answers it).
+  const acceptRef = useRef(accept);
+  acceptRef.current = accept;
+  useEffect(() => {
+    const onPickup = (e: Event) => {
+      const { callId, answer } = (e as CustomEvent<PickupDetail>).detail || {};
+      if (!callId || callId.startsWith("g-")) return;
+      const ask = () =>
+        socket
+          .timeout(8000)
+          .emit(
+            "call:status",
+            { call_id: callId },
+            (err: unknown, res?: { ok: boolean; state?: string; role?: string; peer?: Peer; conversation_id?: number; media?: Media }) => {
+              if (err) return;
+              const mine = stateRef.current.callId === callId;
+              if (!res?.ok || res.state !== "ringing" || res.role !== "callee" || !res.peer) {
+                if (!mine) message.info("That call has ended.");
+                return;
+              }
+              if (!mine) incomingRef.current?.({ call_id: callId, conversation_id: Number(res.conversation_id), media: res.media, caller: res.peer });
+              if (answer) window.setTimeout(() => void acceptRef.current(), 300); // once the answer screen is up
+            },
+          );
+      if (socket.connected) ask();
+      else socket.once("connect", ask);
+    };
+    window.addEventListener(CALL_PICKUP_EVENT, onPickup);
+    return () => window.removeEventListener(CALL_PICKUP_EVENT, onPickup);
   }, []);
 
   // hang up if the page is closed mid-call
