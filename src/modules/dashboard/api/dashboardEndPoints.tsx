@@ -1,6 +1,6 @@
 import { api } from "../../../app/api/api";
 import { HTTPResponse } from "../../../app/types/commonTypes";
-import { IPieChartDataForAdmin } from "../types/dashboardTypes";
+import { IEmployeeHighlights, IPieChartDataForAdmin } from "../types/dashboardTypes";
 
 export const dashboardEndpoints = api.injectEndpoints({
   endpoints: (build) => ({
@@ -73,6 +73,11 @@ export const dashboardEndpoints = api.injectEndpoints({
       }),
       providesTags: () => [{ type: "dashboardTypes", id: "dashboard" }],
     }),
+    // employee dashboard: birthdays this week in my unit + department, people who joined my unit lately
+    getEmployeeHighlights: build.query<HTTPResponse<IEmployeeHighlights>, void>({
+      query: () => ({ url: `/dashboard/employee-highlights` }),
+      providesTags: () => [{ type: "dashboardTypes", id: "highlights" }],
+    }),
   }),
 });
 
@@ -87,4 +92,5 @@ export const {
   useGetDashboardPieChartDataForAdminQuery,
   useGetDashboardDistributedAssetDataForAdminQuery,
   useGetDashboardEmployeeDataForEmployeeQuery,
+  useGetEmployeeHighlightsQuery,
 } = dashboardEndpoints;

@@ -1,14 +1,12 @@
 import { Card, Col, Row } from "antd";
-import dayjs from "dayjs";
 import { FaComputer } from "react-icons/fa6";
-import { LuUsers2, LuTicket, LuClock, LuWrench } from "react-icons/lu";
+import { LuUsers2, LuClock, LuWrench } from "react-icons/lu";
 import { MdOutlineAssignmentTurnedIn } from "react-icons/md";
 import { useSelector } from "react-redux";
 import { useGetMeQuery } from "../../../app/api/userApi";
 import { RootState } from "../../../app/store/store";
 import {
   useGetAllDashboardQuery,
-  useGetAllCountEmployeeQuery,
   useGetDashboardAssetDataForAdminQuery,
   useGetDashboardDistributedAssetDataForAdminQuery,
 } from "../api/dashboardEndPoints";
@@ -16,14 +14,14 @@ import {
   useGetSupportLoansQuery,
   useGetRepairsQuery,
 } from "../../assets/api/assetsEndPoint";
-import ApexPieChart from "../components/ApexPieChart";
 import GraphChartV2 from "../components/GraphChartV2";
 import CategoryPieChart from "../components/CategoryPieChat";
 import TicketPieChart from "../components/TicketPieChart";
 import AnnouncementSlider from "../components/AnnouncementSlider";
 import SupportSummaryTile from "../components/SupportSummaryTile";
 import KpiStrip, { TKpi } from "../components/KpiStrip";
-import DashboardHero from "../components/DashboardHero";
+import StaffGreeting from "../components/StaffGreeting";
+import EmployeeDashboard from "../components/EmployeeDashboard";
 import "../components/dashboard-ui.css";
 
 /**
@@ -33,13 +31,6 @@ import "../components/dashboard-ui.css";
  * entrance animation replayed — which looked like the dashboard "reloading"
  * two or three times on load.
  */
-const InfoRow = ({ k, v }: { k: string; v?: React.ReactNode }) => (
-  <div className="dinfo__row">
-    <span className="dinfo__key">{k}</span>
-    <span className="dinfo__val">{v || "—"}</span>
-  </div>
-);
-
 const ChartCard = ({
   title,
   children,
@@ -68,7 +59,6 @@ const DashboardCards = () => {
   const { data: distributedAsset } =
     useGetDashboardDistributedAssetDataForAdminQuery({}, { skip: isEmployee });
   const { data } = useGetAllDashboardQuery(undefined, { skip: isEmployee });
-  const { data: countData } = useGetAllCountEmployeeQuery();
   const { data: profile } = useGetMeQuery();
   const { data: support } = useGetSupportLoansQuery(undefined, {
     skip: isEmployee,
@@ -76,17 +66,7 @@ const DashboardCards = () => {
   const { data: repairs } = useGetRepairsQuery(undefined, {
     skip: isEmployee,
   });
-  const {
-    employee_id,
-    department,
-    designation,
-    email,
-    contact_no,
-    joining_date,
-    unit_name,
-    status,
-    role_id,
-  } = profile?.data || {};
+  const { role_id } = profile?.data || {};
 
   // Data expressions preserved verbatim.
   const totalAsset =
@@ -136,33 +116,10 @@ const DashboardCards = () => {
     },
   ];
 
-  const employeeKpis: TKpi[] = [
-    {
-      to: "/tickets/list",
-      tone: "blue",
-      label: "My Tickets",
-      value: countData?.data?.total_ticket || 0,
-      icon: <LuTicket />,
-    },
-    {
-      to: "/employee/distributed",
-      tone: "green",
-      label: "My Assets",
-      value: countData?.data?.total_asset || 0,
-      icon: <MdOutlineAssignmentTurnedIn />,
-    },
-    {
-      to: "/employee/employee-list",
-      tone: "amber",
-      label: "Address Book",
-      value: countData?.data?.total_user || 0,
-      icon: <LuUsers2 />,
-    },
-  ];
-
   return (
     <div className="dash">
-      <DashboardHero />
+      {/* the same greeting card for every role; employees get it inside EmployeeDashboard */}
+      {roleId !== 3 && <StaffGreeting />}
 
       {roleId !== 3 ? (
         /* ===================== Admin / Super Admin / Unit Super Admin ===================== */
@@ -206,67 +163,7 @@ const DashboardCards = () => {
         </>
       ) : (
         /* ===================== Employee ===================== */
-        <>
-          <div style={{ marginTop: 14 }}>
-            <KpiStrip items={employeeKpis} />
-          </div>
-
-          <Row style={{ marginTop: 16 }} gutter={[16, 16]}>
-            <Col xs={24} md={12} lg={9}>
-              <ChartCard title="Available Blood Group" delay={260}>
-                <ApexPieChart />
-              </ChartCard>
-            </Col>
-            <Col xs={24} md={12} lg={15}>
-              <ChartCard title="📢 Announcements" delay={320}>
-                <AnnouncementSlider />
-              </ChartCard>
-            </Col>
-
-            <Col xs={24}>
-              <div className="dfade" style={{ animationDelay: "380ms" }}>
-                <div className="dinfo">
-                  <div className="dinfo__grid">
-                    <div>
-                      <div className="dinfo__group-title">Your Information</div>
-                      <InfoRow k="Employee ID" v={employee_id} />
-                      <InfoRow k="Designation" v={designation} />
-                      <InfoRow k="Department" v={department} />
-                      <InfoRow
-                        k="Joining Date"
-                        v={
-                          joining_date && dayjs(joining_date).isValid()
-                            ? dayjs(joining_date).format("DD MMM YYYY")
-                            : "—"
-                        }
-                      />
-                    </div>
-                    <div>
-                      <div className="dinfo__group-title">Contact Details</div>
-                      <InfoRow k="Phone" v={contact_no} />
-                      <InfoRow k="Email" v={email} />
-                      <InfoRow k="Unit Name" v={unit_name} />
-                      <InfoRow
-                        k="Status"
-                        v={
-                          <span
-                            className={
-                              status === 1
-                                ? "dinfo__status--on"
-                                : "dinfo__status--off"
-                            }
-                          >
-                            {status === 1 ? "Active" : "Inactive"}
-                          </span>
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Col>
-          </Row>
-        </>
+        <EmployeeDashboard />
       )}
     </div>
   );

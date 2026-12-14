@@ -368,6 +368,18 @@
 }
 .hdchat-meta svg { color: var(--hd-text-3); }
 .hdchat-meta .is-read { color: var(--hd-green); }
+/* my message's state: tick + small word ("Sent", "Delivered", "Seen"); darker than the time, blue when seen */
+.hdchat-tick {
+  display: inline-flex; align-items: center; gap: 2px; margin-left: 3px;
+  font-size: 11px; font-style: normal; font-weight: 500; color: #667085;
+}
+.hdchat-meta .hdchat-tick svg { color: currentColor; flex-shrink: 0; }
+.hdchat-tick--delivered { color: #475467; }
+.hdchat-tick--read { color: #1d4ed8; font-weight: 600; }
+.hdchat-tick--pending { font-weight: 400; }
+/* the words are softer than the ticks: the icon carries the state, the word only names it */
+.hdchat-tick-label { color: #8b95a5; font-weight: 500; }
+.hdchat-tick--read .hdchat-tick-label { color: #6d8fd8; font-weight: 500; }
 .hdchat-retry {
   border: 0; background: transparent; color: var(--hd-red); font-size: 12px; font-weight: 500;
   display: inline-flex; align-items: center; gap: 4px; cursor: pointer; margin-top: 5px;

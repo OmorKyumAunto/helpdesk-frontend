@@ -10,6 +10,8 @@ export type TKpi = {
   value: number;
   icon: React.ReactNode;
   tone: TStatTone;
+  /** Optional router state, e.g. which tab the target page opens on. */
+  state?: unknown;
 };
 
 const Cell = ({ kpi, index }: { kpi: TKpi; index: number }) => {
@@ -21,7 +23,7 @@ const Cell = ({ kpi, index }: { kpi: TKpi; index: number }) => {
       type="button"
       className={`kpi__cell kpi__cell--${kpi.tone} dfade`}
       style={{ animationDelay: `${index * 60}ms` }}
-      onClick={() => navigate(kpi.to)}
+      onClick={() => navigate(kpi.to, kpi.state ? { state: kpi.state } : undefined)}
     >
       <span className="kpi__icon">{kpi.icon}</span>
       <span className="kpi__text">

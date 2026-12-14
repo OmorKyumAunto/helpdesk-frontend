@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import {
   Form,
   Input,
@@ -66,6 +67,14 @@ const RaiseTicketForm: React.FC<RaiseTicketFormProps> = ({ setActiveKey }) => {
   const editor = useRef(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const successTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Opened from another page with a ready device and subject (employee dashboard: "Report a problem")
+  const location = useLocation();
+  useEffect(() => {
+    const prefill = (location.state as { ticketPrefill?: { asset_id?: number; subject?: string } } | null)
+      ?.ticketPrefill;
+    if (prefill) form.setFieldsValue({ asset_id: prefill.asset_id, subject: prefill.subject });
+  }, [location.state, form]);
 
   const normFile = (e: any) => (Array.isArray(e) ? e : e?.fileList);
   const handleCcButtonClick = () => setIsCcVisible(!isCcVisible);

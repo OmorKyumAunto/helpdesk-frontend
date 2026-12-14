@@ -65,12 +65,24 @@ const Linkified: React.FC<{ text: string }> = ({ text }) => (
   </>
 );
 
+/** My message's state under the bubble: a bolder tick plus a small word, blue once it's been seen. */
+const TICK_LABEL: Record<Tick, string> = { pending: "Sending", sent: "Sent", delivered: "Delivered", read: "Seen", failed: "" };
 const TickIcon: React.FC<{ tick: Tick }> = ({ tick }) => {
-  if (tick === "pending") return <Clock3 size={12} aria-label="Sending" />;
-  if (tick === "sent") return <Check size={14} aria-label="Sent" />;
-  if (tick === "delivered") return <CheckCheck size={14} aria-label="Delivered" />;
-  if (tick === "read") return <CheckCheck size={14} className="is-read" aria-label="Read" />;
-  return null;
+  if (tick === "failed") return null;
+  const icon =
+    tick === "pending" ? (
+      <Clock3 size={12} strokeWidth={2.4} />
+    ) : tick === "sent" ? (
+      <Check size={15} strokeWidth={2.6} />
+    ) : (
+      <CheckCheck size={15} strokeWidth={2.6} />
+    );
+  return (
+    <span className={`hdchat-tick hdchat-tick--${tick}`}>
+      {icon}
+      <span className="hdchat-tick-label">{TICK_LABEL[tick]}</span>
+    </span>
+  );
 };
 
 const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, onDelete, onForward, onRetry, onCallBack, myId, onReply, onReact, onJump, nameOf, onEdit, onPin, pinned = false, onInfo }) => {

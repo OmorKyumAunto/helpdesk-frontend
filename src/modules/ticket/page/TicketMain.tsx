@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import styled from "styled-components";
 import {
   LayoutDashboard,
@@ -240,8 +241,10 @@ const TicketMain: React.FC = () => {
   const [showLeftScroll, setShowLeftScroll] = useState(false);
   const [showRightScroll, setShowRightScroll] = useState(false);
 
+  // another page can open a given tab (the employee dashboard: "7" = My Tickets)
+  const askedTab = (useLocation().state as { ticketTab?: string } | null)?.ticketTab;
   const [activeKey, setActiveKey] = useState(
-    roleID === 1 ? "1" : roleID === 2 ? "4" : roleID === 4 ? "11" : "6"
+    askedTab || (roleID === 1 ? "1" : roleID === 2 ? "4" : roleID === 4 ? "11" : "6")
   );
   const [ticketValue, setTicketValue] = useState("");
   const [ticketPriorityValue, setTicketPriorityValue] = useState("");

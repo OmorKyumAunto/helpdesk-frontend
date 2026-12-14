@@ -40,3 +40,27 @@ export interface IPieChartDataForAdmin {
   desktop_count: number;
   printer_count: number;
 }
+
+/** A colleague on the employee dashboard (birthday or new joiner); photo null shows initials. */
+export interface IHighlightPerson {
+  id: number;
+  name: string;
+  employee_id: string;
+  designation: string | null;
+  department: string | null;
+  photo: string | null;
+  /** birthdays: "MM-DD" and how many days away (0 = today) */
+  md?: string;
+  in_days?: number;
+  /** new joiners: "YYYY-MM-DD" */
+  joined?: string;
+}
+
+export interface IEmployeeHighlights {
+  unit_name?: string;
+  department?: string;
+  birthdays: IHighlightPerson[];
+  birthday_count?: number;
+  new_joiners: IHighlightPerson[];
+  my_birthday_today: boolean;
+}
