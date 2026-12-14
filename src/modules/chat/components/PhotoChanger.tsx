@@ -92,6 +92,8 @@ const PhotoChanger: React.FC<Props> = ({ title, label, hasPhoto, upload, remove,
         type="file"
         accept="image/jpeg,image/png,image/webp"
         hidden
+        // inside an AntD <Form> (Update Employee), ".ant-form input[type=file]" would show it again
+        style={{ display: "none" }}
         onChange={(e) => pick(e.target.files?.[0])}
       />
       <PhotoCropModal file={file} title={title} saving={saving} onCancel={() => !saving && setFile(null)} onDone={save} />

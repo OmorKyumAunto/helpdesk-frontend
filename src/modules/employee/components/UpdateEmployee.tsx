@@ -12,7 +12,14 @@ import { useGetLicensesQuery } from "../../Licenses/api/licenseEndPoint";
 import { useUpdateEmployeeMutation } from "../api/employeeEndPoint";
 import { IEmployee, IFromData } from "../types/employeeTypes";
 import { avatarGradient, getAvatarColor, getInitials, LINE } from "../utils/avatar";
-import { PhotoFill } from "../../chat/utils/photos";
+import { PhotoFill, usePhoto } from "../../chat/utils/photos";
+import PhotoChanger from "../../chat/components/PhotoChanger";
+import {
+  useRemoveMyPhotoMutation,
+  useRemoveUserPhotoMutation,
+  useSetMyPhotoMutation,
+  useSetUserPhotoMutation,
+} from "../../chat/api/chatEndPoints";
 const { Option } = Select;
 
 const UpdateEmployee = ({ employee }: { employee: IEmployee }) => {
@@ -153,6 +160,54 @@ const UpdateEmployee = ({ employee }: { employee: IEmployee }) => {
 
   const headerColor = getAvatarColor(name || employee_id);
 
+  // The photo is saved on its own, straight from the crop window. Everyone changes their own; a super
+  // admin or unit super admin changes anyone's (admins do not), but only a super admin a super admin's
+  // (the server checks the same: routers/photos.js).
+  const myRole = Number(profile?.data?.role_id);
+  const isMe = !!profile?.data?.id && Number(profile?.data?.id) === Number(id);
+  const canChangePhoto =
+    !!id && (isMe || ([1, 4].includes(myRole) && (Number(role_id) !== 1 || myRole === 1)));
+  const currentPhoto = usePhoto({ userId: Number(id), employeeId: employee_id, photo: employee?.photo });
+  const [setMyPhoto] = useSetMyPhotoMutation();
+  const [removeMyPhoto] = useRemoveMyPhotoMutation();
+  const [setUserPhoto] = useSetUserPhotoMutation();
+  const [removeUserPhoto] = useRemoveUserPhotoMutation();
+  const uploadPhoto = (jpeg: Blob) => {
+    const photoForm = new FormData();
+    photoForm.append("photo", jpeg, "photo.jpg");
+    return isMe
+      ? setMyPhoto(photoForm).unwrap()
+      : setUserPhoto({ userId: Number(id), employeeId: employee_id, form: photoForm }).unwrap();
+  };
+  const removePhoto = () =>
+    isMe
+      ? removeMyPhoto().unwrap()
+      : removeUserPhoto({ userId: Number(id), employeeId: employee_id }).unwrap();
+
+  const avatar = (
+    <div
+      style={{
+        width: 54,
+        height: 54,
+        borderRadius: 14,
+        background: avatarGradient(headerColor),
+        color: "#fff",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontWeight: 680,
+        fontSize: 19,
+        flexShrink: 0,
+        overflow: "hidden",
+        boxShadow: `0 6px 14px ${headerColor.fg}45`,
+      }}
+    >
+      <PhotoFill userId={Number(id)} employeeId={employee_id} photo={employee?.photo}>
+        {getInitials(name)}
+      </PhotoFill>
+    </div>
+  );
+
   return (
     <Form layout="vertical" form={form} onFinish={onFinish} onFinishFailed={onFinishFailed}>
       {/* Header band */}
@@ -169,24 +224,20 @@ const UpdateEmployee = ({ employee }: { employee: IEmployee }) => {
           flexWrap: "wrap",
         }}
       >
-        <div
-          style={{
-            width: 54,
-            height: 54,
-            borderRadius: 14,
-            background: avatarGradient(headerColor),
-            color: "#fff",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontWeight: 680,
-            fontSize: 19,
-            flexShrink: 0,
-            boxShadow: `0 6px 14px ${headerColor.fg}45`,
-          }}
-        >
-          <PhotoFill employeeId={employee_id} photo={employee?.photo}>{getInitials(name)}</PhotoFill>
-        </div>
+        {canChangePhoto ? (
+          <PhotoChanger
+            title="Profile photo"
+            label={isMe ? "Change profile photo" : `Change ${name || "this employee"}'s photo`}
+            hasPhoto={!!currentPhoto}
+            upload={uploadPhoto}
+            remove={removePhoto}
+            badgeSize={24}
+          >
+            {avatar}
+          </PhotoChanger>
+        ) : (
+          avatar
+        )}
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 17, fontWeight: 680, color: "#101828" }}>{name || "Edit Employee"}</div>
           <div style={{ fontSize: 13, color: "#667085" }}>

@@ -160,6 +160,35 @@ export const chatEndPoint = api.injectEndpoints({
       },
     }),
 
+    // someone else's photo (super admin, unit super admin: Address Book > Update Employee); the
+    // employee code lets faces known only by it update too
+    setUserPhoto: build.mutation<
+      HTTPResponse<{ photo: string | null }>,
+      { userId: number; employeeId?: string | null; form: FormData }
+    >({
+      query: ({ userId, form }) => ({ url: `/photos/users/${userId}`, method: "PUT", body: form }),
+      async onQueryStarted({ userId, employeeId }, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(setPhoto({ user_id: userId, employee_id: employeeId, photo: data?.data?.photo || null }));
+        } catch {
+          /* the caller shows the error */
+        }
+      },
+    }),
+
+    removeUserPhoto: build.mutation<HTTPResponse<{ photo: null }>, { userId: number; employeeId?: string | null }>({
+      query: ({ userId }) => ({ url: `/photos/users/${userId}`, method: "DELETE" }),
+      async onQueryStarted({ userId, employeeId }, { dispatch, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+          dispatch(setPhoto({ user_id: userId, employee_id: employeeId, photo: null }));
+        } catch {
+          /* the caller shows the error */
+        }
+      },
+    }),
+
     // a group's photo (group admins); answers the chat with its new photo
     setChatGroupPhoto: build.mutation<HTTPResponse<IConversationDetails>, { id: number; form: FormData }>({
       query: ({ id, form }) => ({ url: `/chat/groups/${id}/photo`, method: "PUT", body: form }),
@@ -356,6 +385,8 @@ export const {
   useDeleteChatMessageMutation,
   useSetMyPhotoMutation,
   useRemoveMyPhotoMutation,
+  useSetUserPhotoMutation,
+  useRemoveUserPhotoMutation,
   useSetChatGroupPhotoMutation,
   useRemoveChatGroupPhotoMutation,
 } = chatEndPoint;
