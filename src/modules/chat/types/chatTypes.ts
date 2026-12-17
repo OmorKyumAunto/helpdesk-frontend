@@ -120,7 +120,9 @@ export interface IFileInfo {
   duration_ms?: number;
   /** a tiny blurred JPEG (base64), shown while the real picture loads */
   preview?: string;
-  state?: "expired" | "removed";
+  state?: "expired" | "removed" | "viewed";
+  /** a view-once photo (one-to-one chats): the other person can open it once, then it is deleted */
+  view_once?: boolean;
   /** local only: my file while it uploads */
   local_url?: string;
   /** local only: 0..1 while uploading */

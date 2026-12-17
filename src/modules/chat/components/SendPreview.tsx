@@ -1,16 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Input, Tooltip } from "antd";
+import { Input, Tooltip, message as toast } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { Plus, Send, X } from "lucide-react";
 import { categoryOf, sizeText, typeWord } from "../utils/files";
 import { FileTypeIcon } from "./FileMessage";
+import { OnceMark } from "./OnceMark";
 
 /* Picking before sending, WhatsApp-like (the user's pick, 2026-12-16): once files are picked, dropped or
    pasted, this covers the chat. A big preview of one file, a caption for that file, and underneath every
    picked file as a thumbnail (click to show it, × to take it out, + to add more) with the Send button.
    "HD" sends photos as they are instead of made smaller. */
 
-export type Picked = { key: string; file: File; thumb?: string; caption?: string };
+export type Picked = { key: string; file: File; thumb?: string; caption?: string; /** view once (a photo, 1-to-1 chats) */ once?: boolean };
 
 type Props = {
   items: Picked[];
@@ -24,6 +25,9 @@ type Props = {
   onAddFiles: (files: File[]) => void;
   onSend: () => void;
   canAddMore: boolean;
+  /** one-to-one chat: a photo can be sent as view once */
+  canViewOnce?: boolean;
+  onOnce?: (key: string, on: boolean) => void;
   /** the message being replied to, if any (it goes with the first file) */
   reply?: React.ReactNode;
 };
@@ -53,7 +57,7 @@ const Thumb: React.FC<{ p: Picked }> = ({ p }) => {
   return <FileTypeIcon name={p.file.name} category={cat} size={30} />;
 };
 
-const SendPreview: React.FC<Props> = ({ items, hd, onHd, onCaption, onRemove, onClose, onAddMore, onAddFiles, onSend, canAddMore, reply }) => {
+const SendPreview: React.FC<Props> = ({ items, hd, onHd, onCaption, onRemove, onClose, onAddMore, onAddFiles, onSend, canAddMore, canViewOnce = false, onOnce, reply }) => {
   const [selKey, setSelKey] = useState(items[0]?.key);
   const known = useRef<string[]>(items.map((p) => p.key));
   const caption = useRef<TextAreaRef | null>(null);
@@ -75,6 +79,13 @@ const SendPreview: React.FC<Props> = ({ items, hd, onHd, onCaption, onRemove, on
 
   const sel = items.find((p) => p.key === selKey) || items[0];
   if (!sel) return null;
+  const onceAllowed = canViewOnce && !!onOnce && categoryOf(sel.file.name) === "image";
+  const toggleOnce = () => {
+    if (!onOnce) return;
+    const on = !sel.once;
+    onOnce(sel.key, on);
+    toast.info({ content: on ? "Photo set to view once" : "View once off", duration: 1.6, key: "pv-once" });
+  };
   const photos = items.some((p) => categoryOf(p.file.name) === "image" && !/\.gif$/i.test(p.file.name));
   // HEIC and TIFF open in Safari only: elsewhere they can't be made lighter, so they go as they are
   // (hidden details, like where the photo was taken, included)
@@ -127,6 +138,7 @@ const SendPreview: React.FC<Props> = ({ items, hd, onHd, onCaption, onRemove, on
 
       <div className="hdchat-pv-bottom">
         {reply}
+        <div className="hdchat-pv-caprow">
         <Input.TextArea
           ref={caption}
           className="hdchat-pv-caption"
@@ -148,12 +160,20 @@ const SendPreview: React.FC<Props> = ({ items, hd, onHd, onCaption, onRemove, on
           maxLength={MAX_CAPTION}
           aria-label={`Caption for ${sel.file.name}`}
         />
+        {onceAllowed && (
+          <Tooltip title={sel.once ? "View once is on: they can open it one time, then it's deleted" : "View once: they can open it one time, then it's deleted"}>
+            <button type="button" className={`hdchat-pv-once${sel.once ? " is-on" : ""}`} aria-pressed={!!sel.once} aria-label="View once" onClick={toggleOnce}>
+              <OnceMark on={!!sel.once} size={24} ink="#121417" />
+            </button>
+          </Tooltip>
+        )}
+        </div>
         <div className="hdchat-pv-strip">
           <ul className="hdchat-pv-thumbs" aria-label="Picked files">
             {items.map((p) => {
               const on = p.key === sel.key;
               return (
-                <li key={p.key} className={`hdchat-pv-thumb${on ? " is-on" : ""}${p.caption?.trim() ? " has-caption" : ""}`}>
+                <li key={p.key} className={`hdchat-pv-thumb${on ? " is-on" : ""}${p.caption?.trim() ? " has-caption" : ""}${p.once ? " is-once" : ""}`}>
                   <button type="button" className="hdchat-pv-thumb-btn" onClick={() => setSelKey(p.key)} aria-label={`Show ${p.file.name}`} aria-pressed={on} title={p.file.name}>
                     <Thumb p={p} />
                   </button>

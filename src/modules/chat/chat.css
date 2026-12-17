@@ -1538,6 +1538,48 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 .hdchat-doc-meta.is-sending { color: var(--hd-text-2); }
 
 /* an expired or removed file */
+/* a view-once photo: a small card with the "1" mark; the viewer is dark and offers no saving */
+.hdchat-once { display: flex; align-items: center; gap: 10px; min-width: 210px; padding: 8px 14px 8px 8px; border-radius: 14px; }
+.hdchat-once.is-live { cursor: pointer; transition: background 0.15s; }
+.hdchat-once.is-live:hover { background: rgba(18, 20, 23, 0.05); }
+.hdchat-once.is-live:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 2px; }
+.hdchat-once-mark { width: 40px; height: 40px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: #eef2ff; color: #3b5bdb; }
+.hdchat-once.is-done .hdchat-once-mark { background: #f1f3f2; color: var(--hd-text-3); }
+.hdchat-once-text { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+.hdchat-once-text strong { font-size: 14px; font-weight: 500; color: var(--hd-text); }
+.hdchat-once.is-done .hdchat-once-text strong { color: var(--hd-text-2); }
+.hdchat-once-text small { font-size: 12px; color: var(--hd-text-3); }
+.hdchat-viewonce .ant-modal-content { background: #0b0d0f; padding: 10px 10px 12px; border-radius: 18px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
+.hdchat-viewonce .ant-modal-mask { background: rgba(5, 6, 8, 0.86); }
+.hdchat-viewonce-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 2px 2px 10px 6px; color: rgba(255, 255, 255, 0.82); font-size: 13px; }
+.hdchat-viewonce-top span { display: inline-flex; align-items: center; gap: 8px; }
+.hdchat-viewonce-top button { width: 34px; height: 34px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.12); color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.hdchat-viewonce-top button:hover { background: rgba(255, 255, 255, 0.2); }
+.hdchat-viewonce-img { display: block; max-width: min(92vw, 1100px); max-height: 80vh; border-radius: 10px; user-select: none; -webkit-user-drag: none; -webkit-touch-callout: none; }
+/* the view-once switch beside the caption, and its mark on the picked file */
+.hdchat-pv-caprow { display: flex; align-items: flex-end; gap: 8px; width: min(680px, 100%); }
+.hdchat-pv-caprow textarea.ant-input.hdchat-pv-caption { flex: 1; width: auto; }
+.hdchat .hdchat-pv-once {
+  width: 48px; height: 48px; flex-shrink: 0; border: 0; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; background: #fff; color: var(--hd-text-2);
+  box-shadow: 0 1px 2px rgba(18, 20, 23, 0.05); transition: background 0.15s, color 0.15s;
+}
+.hdchat .hdchat-pv-once:hover { color: var(--hd-ink); }
+.hdchat .hdchat-pv-once.is-on { background: var(--hd-ink); color: #fff; }
+.hdchat .hdchat-pv-once:focus-visible { outline: 2px solid var(--hd-ink); outline-offset: 2px; }
+.hdchat-pv-thumb.is-once::after {
+  content: "1"; position: absolute; left: 4px; bottom: 4px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--hd-ink); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none;
+}
+
+/* an expired photo or video: its tiny preview, blurred, with a pill */
+.hdchat-photo.is-gone { cursor: default; }
+.hdchat-photo.is-gone .hdchat-photo-blur { filter: blur(16px) saturate(0.85) brightness(0.92); }
+.hdchat-gone-pill {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(12, 14, 16, 0.5); color: #fff; font-size: 13px; font-weight: 500; white-space: nowrap;
+}
 .hdchat-file-gone { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 6px; color: var(--hd-text-3); }
 .hdchat-file-gone span { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
 .hdchat-file-gone strong { font-size: 13.5px; font-weight: 500; color: var(--hd-text-2); }

@@ -154,7 +154,8 @@ const MessageBubble: React.FC<Props> = ({ m, album, mine, isGroup, first, last, 
   const isText = m.kind === "text";
   const fileMeta = m.kind === "file" && !m.deleted ? (m.meta as IFileMeta | null) : null;
   const file = fileMeta?.file;
-  const media = !!album || (!!file && !file.state && (file.category === "image" || file.category === "video"));
+  // an expired photo still shows as a (blurred) photo when its tiny preview is there
+  const media = !!album || (!!file && !file.view_once && (!file.state || !!file.preview) && (file.category === "image" || file.category === "video"));
   const doc = !!file && !media;
   const refused = file?.refused;
   const isLive = (x: IChatMessage) => x.id > 0 && !x.deleted && !x.pending && !x.failed;
@@ -209,9 +210,9 @@ const MessageBubble: React.FC<Props> = ({ m, album, mine, isGroup, first, last, 
       ...(live ? [{ key: "reply", label: "Reply" }] : []),
       ...(onEdit && canEditMessage(m, myId) ? [{ key: "edit", label: "Edit" }] : []),
       ...(isText && m.body ? [{ key: "copy", label: "Copy text" }] : []),
-      ...(file && !file.state && live ? [{ key: "download", label: "Download" }] : []),
+      ...(file && !file.state && !file.view_once && live ? [{ key: "download", label: "Download" }] : []),
       ...(fileMeta?.caption ? [{ key: "copy-caption", label: "Copy caption" }] : []),
-      ...(((isText && m.body) || (file && !file.state)) && live ? [{ key: "forward", label: "Forward" }] : []),
+      ...(((isText && m.body) || (file && !file.state && !file.view_once)) && live ? [{ key: "forward", label: "Forward" }] : []),
       ...(onPin && live ? [{ key: "pin", label: pinned ? "Unpin" : "Pin" }] : []),
       ...(onInfo && mine && isGroup && live ? [{ key: "info", label: "Seen by" }] : []),
       ...(mine && live ? [{ key: "delete", label: "Delete for everyone", danger: true }] : []),
@@ -267,7 +268,7 @@ const MessageBubble: React.FC<Props> = ({ m, album, mine, isGroup, first, last, 
               {album ? (
                 <AlbumGrid items={album} who={mine ? "You" : m.sender_name || undefined} onCancel={mine ? onCancelFile : undefined} />
               ) : (
-                <FileMessage m={m} onCancel={mine && m.id < 0 && onCancelFile ? () => onCancelFile(m) : undefined} />
+                <FileMessage m={m} mine={mine} onCancel={mine && m.id < 0 && onCancelFile ? () => onCancelFile(m) : undefined} />
               )}
               {fileMeta?.caption && (
                 <div className="hdchat-text hdchat-caption">

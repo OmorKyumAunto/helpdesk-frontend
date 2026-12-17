@@ -242,6 +242,21 @@ type UploadTarget = { method: string; url: string; headers: Record<string, strin
 /** "duplicate": a file I sent before, held back (hold) until it's this file's turn */
 type Started = { file_id: string; status: "uploading" | "clean" | "duplicate"; upload?: UploadTarget; message?: IChatMessage };
 
+/**
+ * Opens a view-once photo sent to me: the server gives its bytes this one time and deletes it. Returns a
+ * blob: address for the viewer (revoke it when the viewer closes); nothing is saved anywhere.
+ */
+export const openViewOnce = async (messageId: number): Promise<string> => {
+  const token = signIn();
+  if (!token) throw new FileSendError("signed out", SIGNED_OUT);
+  const res = await fetch(`${apiBaseUrl}/chat/messages/${messageId}/view-once`, { method: "POST", headers: { authorization: token }, cache: "no-store" });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw new FileSendError(json.message || "The photo couldn't be opened.", res.status);
+  }
+  return URL.createObjectURL(await res.blob());
+};
+
 export const startUpload = (conversationId: number, body: Record<string, unknown>, owner?: string) =>
   api<Started>("POST", `/chat/conversations/${conversationId}/files`, body, owner);
 export const completeUpload = (fileId: string, owner?: string) =>

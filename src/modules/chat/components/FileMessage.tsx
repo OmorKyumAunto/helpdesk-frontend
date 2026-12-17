@@ -3,7 +3,8 @@ import { Image, Modal, Tooltip, message as toast } from "antd";
 import { ArrowDown, Clock3, Download, Images, MessageSquareText, Play, ShieldCheck, X } from "lucide-react";
 import { FileCategory, IChatMessage, IFileInfo, IFileMeta } from "../types/chatTypes";
 import { clockText, dayLabel, timeOf } from "../utils/format";
-import { downloadFile, extOf, fileLink, forgetLink, localFileUrl, ownBlobUrl, sizeText, typeWord } from "../utils/files";
+import { FileSendError, downloadFile, extOf, fileLink, forgetLink, localFileUrl, openViewOnce, ownBlobUrl, sizeText, typeWord } from "../utils/files";
+import { OnceMark } from "./OnceMark";
 
 /* What a photo, video or file message shows inside its bubble, WhatsApp-like (the user's pick, 2026-12-16):
    photos framed by the bubble, several sent together as one album, files as one clean row with a coloured
@@ -462,10 +463,91 @@ export const AlbumGrid: React.FC<{ items: IChatMessage[]; who?: string; onCancel
   );
 };
 
+/* ── a view-once photo (one-to-one chats): a small card; the person it was sent to opens it once ── */
+const ViewOnceCard: React.FC<{ m: IChatMessage; f: IFileInfo; mine: boolean; onCancel?: () => void }> = ({ m, f, mine, onCancel }) => {
+  const [busy, setBusy] = useState(false);
+  const [url, setUrl] = useState<string | null>(null);
+  const [openedHere, setOpenedHere] = useState(false); // the server's "viewed" follows on its own
+  const sending = m.pending || !!f.phase;
+  const viewed = f.state === "viewed" || openedHere;
+  const gone = f.state === "expired" || f.state === "removed";
+  const canOpen = !mine && !sending && !viewed && !gone && m.id > 0;
+  const open = async () => {
+    if (!canOpen || busy) return;
+    setBusy(true);
+    try {
+      const u = await openViewOnce(m.id);
+      setOpenedHere(true);
+      setUrl(u);
+    } catch (e) {
+      if (e instanceof FileSendError && e.status === 410) setOpenedHere(true);
+      toast.error((e as Error).message || "The photo couldn't be opened.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const close = () => setUrl(null);
+  // the photo lives only in this blob: gone when the viewer closes (or the chat does)
+  useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
+  const title = gone ? "Expired" : viewed ? "Opened" : "Photo";
+  const sub = sending
+    ? phaseText(f)
+    : gone
+      ? "View-once photo"
+      : viewed
+        ? "View-once photo"
+        : mine
+          ? "View once · not opened yet"
+          : "View once · click to open";
+  return (
+    <>
+      <div
+        className={`hdchat-once${canOpen ? " is-live" : ""}${viewed || gone ? " is-done" : ""}`}
+        role={canOpen ? "button" : undefined}
+        tabIndex={canOpen ? 0 : undefined}
+        aria-label={canOpen ? "Open view-once photo (it can be opened one time)" : `View-once photo, ${title.toLowerCase()}`}
+        onClick={canOpen ? () => void open() : undefined}
+        onKeyDown={(e) => canOpen && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), void open())}
+      >
+        {sending ? <Ring f={f} size={36} onCancel={onCancel} /> : <span className="hdchat-once-mark">{busy ? <span className="hdchat-media-spinner" /> : <OnceMark on={!viewed && !gone} size={26} />}</span>}
+        <span className="hdchat-once-text">
+          <strong>{title}</strong>
+          <small>{sub}</small>
+        </span>
+      </div>
+      <Modal open={!!url} onCancel={close} footer={null} centered closable={false} width="auto" rootClassName="hdchat-viewonce" destroyOnClose>
+        <div className="hdchat-viewonce-top">
+          <span>
+            <OnceMark on size={18} ink="#0b0d0f" /> View once · it is deleted when you close it
+          </span>
+          <button type="button" onClick={close} aria-label="Close">
+            <X size={20} />
+          </button>
+        </div>
+        {url && <img className="hdchat-viewonce-img" src={url} alt="View-once photo" draggable={false} onContextMenu={(e) => e.preventDefault()} />}
+      </Modal>
+    </>
+  );
+};
+
 /** A file message's content (the caption is drawn by the bubble, under it). */
-const FileMessage: React.FC<{ m: IChatMessage; onCancel?: () => void }> = ({ m, onCancel }) => {
+const FileMessage: React.FC<{ m: IChatMessage; mine?: boolean; onCancel?: () => void }> = ({ m, mine = false, onCancel }) => {
   const f = fileOf(m);
   if (!f) return null;
+  if (f.view_once) return <ViewOnceCard m={m} f={f} mine={mine} onCancel={onCancel} />;
+  // an expired (or removed) photo or video keeps its shape and its tiny blurred preview, with a pill on it
+  if (f.state && (f.category === "image" || f.category === "video") && f.preview) {
+    const box = boxOf(f);
+    const what = `${f.category === "video" ? "Video" : "Photo"} ${f.state === "expired" ? "expired" : "removed"}`;
+    return (
+      <div className="hdchat-photo is-gone" style={{ width: box.width, height: box.height }} title={f.name} role="img" aria-label={what}>
+        <img className="hdchat-photo-blur" src={dataUrl(f.preview)} alt="" aria-hidden="true" />
+        <span className="hdchat-gone-pill">
+          <Clock3 size={15} aria-hidden="true" /> {what}
+        </span>
+      </div>
+    );
+  }
   if (f.state) {
     return (
       <div className="hdchat-file-gone">

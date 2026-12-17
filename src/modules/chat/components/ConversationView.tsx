@@ -420,6 +420,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   }, []);
 
   const setCaption = (key: string, caption: string) => setPicked((list) => list.map((p) => (p.key === key ? { ...p, caption } : p)));
+  const setOnce = (key: string, once: boolean) => setPicked((list) => list.map((p) => (p.key === key ? { ...p, once } : p)));
 
   const removePicked = (key: string) =>
     setPicked((list) => {
@@ -463,7 +464,8 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
       patchFile(clientId, { phase: "preparing", progress: 0, refused: undefined }, { pending: true, failed: false });
       const prepared = await prepareFile(job.file, { original: job.original });
       if (signal.aborted) return;
-      patchFile(clientId, { name: prepared.name, size: prepared.blob.size, mime: prepared.mime, width: prepared.width, height: prepared.height, duration_ms: prepared.duration_ms, preview: prepared.preview });
+      const once = !!meta.file.view_once;
+      patchFile(clientId, { name: prepared.name, size: prepared.blob.size, mime: prepared.mime, width: prepared.width, height: prepared.height, duration_ms: prepared.duration_ms, preview: once ? undefined : prepared.preview });
       const details = {
         name: prepared.name,
         size: prepared.blob.size,
@@ -471,7 +473,8 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
         caption: meta.caption || undefined,
         reply_to: meta.reply_to?.id,
         client_id: clientId,
-        preview: prepared.preview,
+        // a view-once photo carries no little preview (it would show the photo)
+        ...(once ? { view_once: true } : { preview: prepared.preview }),
         width: prepared.width,
         height: prepared.height,
         duration_ms: prepared.duration_ms,
@@ -600,6 +603,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
             local_url: cat === "image" || cat === "video" ? p.thumb : undefined,
             phase: "preparing",
             progress: 0,
+            ...(p.once && cat === "image" && !isGroup ? { view_once: true } : {}),
           },
           // each file its own caption; the reply goes with the first file
           ...(p.caption?.trim() ? { caption: p.caption.trim() } : {}),
@@ -1225,6 +1229,8 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
           onAddFiles={addFiles}
           onSend={sendFiles}
           canAddMore={picked.length < MAX_FILES_PER_SEND}
+          canViewOnce={!isGroup}
+          onOnce={setOnce}
           reply={replyTo ? <ReplyBar m={replyTo} myId={myId} onCancel={() => setReplyTo(null)} /> : undefined}
         />
       )}

@@ -15,7 +15,7 @@ const fileMeta = (m: IChatMessage) => (m.meta as IFileMeta | null) || null;
 const albumable = (m: IChatMessage) => {
   if (m.kind !== "file" || m.deleted || m.failed) return false;
   const f = fileMeta(m)?.file;
-  return !!f && !f.state && !f.refused && (f.category === "image" || f.category === "video");
+  return !!f && !f.state && !f.refused && !f.view_once && (f.category === "image" || f.category === "video");
 };
 
 const forwarded = (m: IChatMessage) => !!(m.meta as { forwarded?: boolean } | null)?.forwarded;
