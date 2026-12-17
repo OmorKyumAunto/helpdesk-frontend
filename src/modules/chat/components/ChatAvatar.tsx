@@ -2,9 +2,10 @@ import React from "react";
 import { Users } from "lucide-react";
 import { useAppSelector } from "../../../app/store/store";
 import { PhotoImg, usePhoto } from "../utils/photos";
+import { PRESENCE_DOT } from "../utils/presence";
 
 /* Round avatar: the person's (or group's) photo when they have one, otherwise initials in a soft colour
-   picked from the name. People show a green dot while they are online; groups without a photo show a
+   picked from the name. People show a dot for their presence (green active, amber away, red in a call); groups without a photo show a
    small group badge. The `cv-avatar` class is shared with the call cards (modules/calls/CallOverlay.css). */
 
 const PALETTE: Array<[string, string]> = [
@@ -50,7 +51,9 @@ type Props = {
 
 const ChatAvatar: React.FC<Props> = ({ name, size = 44, group = false, userId, conversationId, employeeId, photo, me, className }) => {
   const [bg, ink] = PALETTE[hash(name || "?") % PALETTE.length];
-  const online = useAppSelector((s) => (!group && userId ? !!s.chat.onlineMap[userId] : false));
+  // the presence dot: green active, amber away, red in a call (none while offline)
+  const presence = useAppSelector((s) => (!group && userId ? s.chat.presenceMap[userId] : undefined));
+  const dotColor = presence ? PRESENCE_DOT[presence] : null;
   const path = usePhoto({ userId, employeeId, conversationId, group, me, photo });
   const [failed, setFailed] = React.useState(false);
   React.useEffect(() => setFailed(false), [path]);
@@ -108,7 +111,7 @@ const ChatAvatar: React.FC<Props> = ({ name, size = 44, group = false, userId, c
           <Users size={Math.max(9, Math.round(size * 0.22))} strokeWidth={2.4} />
         </i>
       )}
-      {online && (
+      {dotColor && (
         <i
           style={{
             position: "absolute",
@@ -117,8 +120,9 @@ const ChatAvatar: React.FC<Props> = ({ name, size = 44, group = false, userId, c
             width: dot,
             height: dot,
             borderRadius: "50%",
-            background: "#22c55e",
+            background: dotColor,
             boxShadow: "0 0 0 2px #fff",
+            transition: "background-color 240ms ease",
           }}
         />
       )}

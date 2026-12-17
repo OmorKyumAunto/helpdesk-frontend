@@ -1,5 +1,6 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { IChatMessage, IFileInfo, IFileMeta, IParticipant, IReaction, IReceipt, ITextMeta } from "../types/chatTypes";
+import { asPresence, isHere, type Presence } from "../utils/presence";
 
 /* Live chat state: messages of the chats opened in this tab, who is typing, who is online,
    and how far each member has read (for the ticks under my messages). */
@@ -13,7 +14,10 @@ interface ChatState {
   hasMoreByConv: Record<number, boolean>;
   /** conversation id -> user id -> { name, until } */
   typingByConv: Record<number, Record<number, { name: string; until: number }>>;
+  /** shown as here right now: active or in a call (see utils/presence.ts) */
   onlineMap: Record<number, boolean>;
+  /** user id -> available | away | busy | offline */
+  presenceMap: Record<number, Presence>;
   lastSeenMap: Record<number, string | null>;
   /** conversation id -> user id -> read/delivered message ids */
   receiptsByConv: Record<number, Record<number, Pointers>>;
@@ -37,6 +41,7 @@ const initialState: ChatState = {
   hasMoreByConv: {},
   typingByConv: {},
   onlineMap: {},
+  presenceMap: {},
   lastSeenMap: {},
   receiptsByConv: {},
   photoMap: {},
@@ -179,22 +184,27 @@ const chatSlice = createSlice({
     clearTypingFor: (s, a: PayloadAction<{ conversation_id: number; user_id: number }>) => {
       delete s.typingByConv[a.payload.conversation_id]?.[a.payload.user_id];
     },
-    /** the server's answer to presence:query; everyone asked who isn't online is offline */
-    setPresence: (s, a: PayloadAction<{ online: number[]; last_seen?: Record<number, string | null>; asked?: number[] }>) => {
-      (a.payload.asked || []).forEach((id) => {
-        s.onlineMap[id] = false;
-      });
-      a.payload.online.forEach((id) => {
-        s.onlineMap[id] = true;
+    /** the server's answer to presence:query; everyone asked who isn't listed is offline */
+    setPresence: (
+      s,
+      a: PayloadAction<{ online: number[]; states?: Record<number, string>; last_seen?: Record<number, string | null>; asked?: number[] }>
+    ) => {
+      const states = a.payload.states || {};
+      const ids = new Set([...(a.payload.asked || []), ...a.payload.online, ...Object.keys(states).map(Number)]);
+      ids.forEach((id) => {
+        const p = asPresence(states[id], a.payload.online.includes(id));
+        s.presenceMap[id] = p;
+        s.onlineMap[id] = isHere(p);
       });
       Object.entries(a.payload.last_seen || {}).forEach(([id, at]) => {
-        s.onlineMap[Number(id)] = false;
         s.lastSeenMap[Number(id)] = at;
       });
     },
-    updatePresence: (s, a: PayloadAction<{ user_id: number; online: boolean; last_seen_at?: string | null }>) => {
-      s.onlineMap[a.payload.user_id] = a.payload.online;
-      if (!a.payload.online) s.lastSeenMap[a.payload.user_id] = a.payload.last_seen_at || new Date().toISOString();
+    updatePresence: (s, a: PayloadAction<{ user_id: number; online: boolean; state?: string; last_seen_at?: string | null }>) => {
+      const p = asPresence(a.payload.state, a.payload.online);
+      s.presenceMap[a.payload.user_id] = p;
+      s.onlineMap[a.payload.user_id] = isHere(p);
+      if (!isHere(p)) s.lastSeenMap[a.payload.user_id] = a.payload.last_seen_at || new Date().toISOString();
     },
     setParticipants: (s, a: PayloadAction<{ conversationId: number; participants: IParticipant[] }>) => {
       const map: Record<number, Pointers> = { ...(s.receiptsByConv[a.payload.conversationId] || {}) };
@@ -204,7 +214,11 @@ const chatSlice = createSlice({
           read: Math.max(old.read, p.last_read_message_id || 0),
           delivered: Math.max(old.delivered, p.last_delivered_message_id || 0, p.last_read_message_id || 0),
         };
-        if (p.online !== undefined) s.onlineMap[p.id] = !!p.online;
+        if (p.online !== undefined || p.presence) {
+          const st = asPresence(p.presence, !!p.online);
+          s.presenceMap[p.id] = st;
+          s.onlineMap[p.id] = isHere(st);
+        }
         if (p.last_seen_at) s.lastSeenMap[p.id] = p.last_seen_at;
       });
       // members who left no longer count for ticks

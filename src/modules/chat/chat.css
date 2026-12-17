@@ -283,6 +283,12 @@
   content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
   background: var(--hd-green); margin-right: 5px; vertical-align: 1px;
 }
+.hdchat-conv-sub.is-away::before,
+.hdchat-conv-sub.is-busy::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--hd-amber); margin-right: 5px; vertical-align: 1px;
+}
+.hdchat-conv-sub.is-busy::before { background: var(--hd-red); }
 .hdchat-conv-sub.is-typing { color: var(--hd-green); }
 .hdchat-conv-actions { display: flex; align-items: center; gap: 8px; }
 .hdchat-join.ant-btn {
@@ -607,6 +613,12 @@
   content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
   background: var(--hd-green); margin-right: 6px; vertical-align: 1px;
 }
+.hdchat-info-hero p.is-away::before,
+.hdchat-info-hero p.is-busy::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--hd-amber); margin-right: 6px; vertical-align: 1px;
+}
+.hdchat-info-hero p.is-busy::before { background: var(--hd-red); }
 .hdchat-info-hero .hdchat-info-role { color: var(--hd-text-2); }
 .hdchat-info-edit { display: flex; gap: 6px; width: 100%; margin-top: 12px; }
 .hdchat-info-edit .ant-input { border-radius: 12px; }

@@ -6,6 +6,7 @@ import { IChatPerson } from "../types/chatTypes";
 import ChatAvatar from "./ChatAvatar";
 import { usePresence } from "../hooks/usePresence";
 import { useAppSelector } from "../../../app/store/store";
+import { presenceRank } from "../utils/presence";
 
 /* Searchable people list. Single mode calls onPick on click; multi mode toggles a selection.
    Fetched fresh each time it opens; people online come first, then IT staff, then by name - and the
@@ -36,7 +37,7 @@ const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle,
     };
   }, [search, fetchContacts]);
 
-  const onlineMap = useAppSelector((s) => s.chat.onlineMap);
+  const presenceMap = useAppSelector((s) => s.chat.presenceMap);
   const listed = useMemo(() => (data?.data || []).filter((p) => !exclude.includes(p.id)), [data, exclude]);
   usePresence(listed.map((p) => p.id));
   // the same order as the server, with live presence
@@ -44,11 +45,11 @@ const ContactPicker: React.FC<Props> = ({ mode, onPick, selected = [], onToggle,
     () =>
       [...listed].sort(
         (a, b) =>
-          Number(!!onlineMap[b.id]) - Number(!!onlineMap[a.id]) ||
+          presenceRank(presenceMap[b.id]) - presenceRank(presenceMap[a.id]) ||
           Number(IT_STAFF.includes(b.role_id || 0)) - Number(IT_STAFF.includes(a.role_id || 0)) ||
           a.name.localeCompare(b.name),
       ),
-    [listed, onlineMap],
+    [listed, presenceMap],
   );
   const isSelected = (id: number) => selected.some((p) => p.id === id);
 

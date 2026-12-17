@@ -71,7 +71,7 @@ export const useChatRealtime = (myId: number | null) => {
       refreshInbox();
       dispatch(chatEndPoint.util.invalidateTags([{ type: "chat_conversation", id: p.conversation_id }]));
     };
-    const onPresence = (p: { user_id: number; online: boolean; last_seen_at?: string | null }) => dispatch(updatePresence(p));
+    const onPresence = (p: { user_id: number; online: boolean; state?: string; last_seen_at?: string | null }) => dispatch(updatePresence(p));
     // someone changed or removed their photo: their face updates wherever it is on screen
     const onPhoto = (p: { user_id: number; employee_id?: string | null; photo: string | null }) => {
       if (p && p.user_id) dispatch(setPhoto({ user_id: Number(p.user_id), photo: p.photo || null, employee_id: p.employee_id ?? null }));

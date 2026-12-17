@@ -12,6 +12,8 @@ export interface IChatPerson {
   /** the profile photo's address on the API server ("/api/v1/photos/…"); null shows initials */
   photo?: string | null;
   online?: boolean;
+  /** available | away | busy | offline (see utils/presence.ts) */
+  presence?: string;
 }
 
 export interface ICallMeta {
@@ -181,6 +183,7 @@ export interface IConversation {
     role_id: number | null;
     photo?: string | null;
     online: boolean;
+    presence?: string;
   } | null;
   /** the group's photo, or the other person's; null shows initials */
   photo?: string | null;

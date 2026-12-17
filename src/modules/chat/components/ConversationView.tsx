@@ -60,6 +60,7 @@ import MessageBubble, { Tick } from "./MessageBubble";
 import ForwardModal from "./ForwardModal";
 import ChatInfoPanel from "./ChatInfoPanel";
 import { useNow, usePresence } from "../hooks/usePresence";
+import { PRESENCE_CLASS, presenceText, type Presence } from "../utils/presence";
 
 type Props = {
   conversationId: number;
@@ -105,6 +106,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   const receipts = useAppSelector((s) => s.chat.receiptsByConv[conversationId]);
   const typingMap = useAppSelector((s) => s.chat.typingByConv[conversationId]);
   const onlineMap = useAppSelector((s) => s.chat.onlineMap);
+  const presenceMap = useAppSelector((s) => s.chat.presenceMap);
   const lastSeenMap = useAppSelector((s) => s.chat.lastSeenMap);
   const connected = useAppSelector((s) => s.chat.connected);
   const [fetchMessages] = useLazyGetChatMessagesQuery();
@@ -944,12 +946,13 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   };
 
   /* ── header text ── */
+  const otherState: Presence = otherId ? presenceMap[otherId] || "offline" : "offline";
   const subtitle = (() => {
     if (!conv) {
       // details still loading: what the chat list already knows
       if (!preview) return "";
       if (isGroup) return `${preview.member_count} members`;
-      if (otherId && onlineMap[otherId]) return "Online";
+      if (otherState !== "offline") return presenceText(otherState);
       return otherId && lastSeenMap[otherId] ? lastSeenText(lastSeenMap[otherId]) : "";
     }
     if (typingNames.length) {
@@ -958,10 +961,10 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
         : "typing…";
     }
     if (isGroup) {
-      const online = conv.participants.filter((p) => p.id !== myId && onlineMap[p.id]).length;
-      return `${conv.participants.length} members${online ? ` · ${online} online` : ""}`;
+      const active = conv.participants.filter((p) => p.id !== myId && onlineMap[p.id]).length;
+      return `${conv.participants.length} members${active ? ` · ${active} active` : ""}`;
     }
-    if (otherId && onlineMap[otherId]) return "Online";
+    if (otherState !== "offline") return presenceText(otherState);
     return lastSeenText(otherId ? lastSeenMap[otherId] ?? other?.last_seen_at : null);
   })();
 
@@ -985,7 +988,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
           <ChatAvatar name={headTitle} group={isGroup} userId={otherId} conversationId={conversationId} size={46} />
           <span className="hdchat-conv-text">
             <span className="hdchat-conv-title">{headTitle}</span>
-            <span className={`hdchat-conv-sub${typingNames.length ? " is-typing" : ""}${!isGroup && otherId && onlineMap[otherId] ? " is-online" : ""}`}>
+            <span className={`hdchat-conv-sub${typingNames.length ? " is-typing" : ""}${!isGroup && !typingNames.length ? PRESENCE_CLASS[otherState] : ""}`}>
               {subtitle}
             </span>
           </span>

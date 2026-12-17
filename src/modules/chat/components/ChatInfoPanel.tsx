@@ -23,6 +23,7 @@ import { IChatPerson, IConversationDetails } from "../types/chatTypes";
 import { useAppSelector } from "../../../app/store/store";
 import { lastSeenText } from "../utils/format";
 import { useNow } from "../hooks/usePresence";
+import { PRESENCE_CLASS, presenceText } from "../utils/presence";
 
 type Props = {
   open: boolean;
@@ -80,7 +81,7 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
   const [removeMember] = useRemoveChatGroupMemberMutation();
   const [setAdmin] = useSetChatGroupAdminMutation();
   const [leave, { isLoading: leaving }] = useLeaveChatGroupMutation();
-  const onlineMap = useAppSelector((s) => s.chat.onlineMap);
+  const presenceMap = useAppSelector((s) => s.chat.presenceMap);
   const lastSeenMap = useAppSelector((s) => s.chat.lastSeenMap);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
@@ -146,7 +147,7 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
   const canCall = !!c && c.is_member && !busy;
 
   const status = (id: number) =>
-    onlineMap[id] ? "Online" : lastSeenText(lastSeenMap[id] ?? c?.participants.find((p) => p.id === id)?.last_seen_at);
+    presenceText(presenceMap[id] || "offline", lastSeenMap[id] ?? c?.participants.find((p) => p.id === id)?.last_seen_at);
 
   // an empty name is fine: the group then shows its members' names
   const saveTitle = async () => {
@@ -310,7 +311,7 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
                     )}
                   </h3>
                 )}
-                <p className={!isGroup && other && onlineMap[other.id] ? "is-online" : undefined}>
+                <p className={!isGroup && other ? PRESENCE_CLASS[presenceMap[other.id] || "offline"] || undefined : undefined}>
                   {isGroup ? `Group · ${c.participants.length} members` : other ? status(other.id) : ""}
                 </p>
                 {!isGroup && other?.designation && <p className="hdchat-info-role">{other.designation}</p>}

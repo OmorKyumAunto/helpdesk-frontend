@@ -3,9 +3,9 @@ import { socket } from "../../../hooks/socket";
 import { useAppDispatch } from "../../../app/store/store";
 import { setPresence } from "../store/chatSlice";
 
-type PresenceAnswer = { ok?: boolean; online?: number[]; last_seen?: Record<number, string | null> };
+type PresenceAnswer = { ok?: boolean; online?: number[]; states?: Record<number, string>; last_seen?: Record<number, string | null> };
 
-/** Asks the server who of these people is online right now (and when the others were last seen):
+/** Asks the server who of these people is active, away or in a call right now (and when the others were last seen):
     when the list changes and after every reconnect. Live changes then arrive as presence:update. */
 export const usePresence = (ids: (number | null | undefined)[]) => {
   const dispatch = useAppDispatch();
@@ -16,7 +16,7 @@ export const usePresence = (ids: (number | null | undefined)[]) => {
     const asked = key.split(",").map(Number);
     const ask = () =>
       socket.emit("presence:query", { user_ids: asked }, (res: PresenceAnswer) => {
-        if (res?.ok) dispatch(setPresence({ online: res.online || [], last_seen: res.last_seen || {}, asked }));
+        if (res?.ok) dispatch(setPresence({ online: res.online || [], states: res.states || {}, last_seen: res.last_seen || {}, asked }));
       });
     if (socket.connected) ask();
     socket.on("connect", ask);
