@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Image, Modal, Tooltip, message as toast } from "antd";
 import { ArrowDown, Clock3, Download, Images, MessageSquareText, Play, ShieldCheck, X } from "lucide-react";
 import { FileCategory, IChatMessage, IFileInfo, IFileMeta } from "../types/chatTypes";
 import { clockText, dayLabel, timeOf } from "../utils/format";
 import { FileSendError, downloadFile, extOf, fileLink, forgetLink, localFileUrl, openViewOnce, ownBlobUrl, sizeText, typeWord } from "../utils/files";
 import { OnceMark } from "./OnceMark";
+import { useGetMeQuery } from "../../../app/api/userApi";
 
 /* What a photo, video or file message shows inside its bubble, WhatsApp-like (the user's pick, 2026-12-16):
    photos framed by the bubble, several sent together as one album, files as one clean row with a coloured
@@ -463,6 +464,16 @@ export const AlbumGrid: React.FC<{ items: IChatMessage[]; who?: string; onCancel
   );
 };
 
+/** A tile of faint diagonal text (the viewer's name, ID and the time) laid over a view-once photo. */
+const watermarkUrl = (text: string) => {
+  const safe = text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120">` +
+    `<text x="10" y="70" transform="rotate(-18 150 60)" font-family="Inter, Arial, sans-serif" font-size="12.5" font-weight="600" ` +
+    `fill="rgba(255,255,255,0.34)" stroke="rgba(0,0,0,0.22)" stroke-width="0.6">${safe}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+};
+
 /* ── a view-once photo (one-to-one chats): a small card; the person it was sent to opens it once ── */
 const ViewOnceCard: React.FC<{ m: IChatMessage; f: IFileInfo; mine: boolean; onCancel?: () => void }> = ({ m, f, mine, onCancel }) => {
   const [busy, setBusy] = useState(false);
@@ -489,6 +500,38 @@ const ViewOnceCard: React.FC<{ m: IChatMessage; f: IFileInfo; mine: boolean; onC
   const close = () => setUrl(null);
   // the photo lives only in this blob: gone when the viewer closes (or the chat does)
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
+
+  // A website can't block screenshots (user decision 2026-12-17: watermark + hide). The viewer's name, ID and
+  // the time are written faintly across the photo, and it hides while the window isn't in front (a snipping
+  // tool taking the focus, another window, another tab) and after Print Screen, whose copy is wiped.
+  const { data: meRes } = useGetMeQuery();
+  const me = meRes?.data;
+  const [openedAt, setOpenedAt] = useState("");
+  const [covered, setCovered] = useState(false);
+  const mark = useMemo(() => watermarkUrl(`${me?.name || "DBL Connect"} · ${me?.employee_id || ""} · ${openedAt}`), [me?.name, me?.employee_id, openedAt]);
+  useEffect(() => {
+    if (!url) return;
+    setOpenedAt(new Date().toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }));
+    setCovered(!document.hasFocus());
+    const hide = () => setCovered(true);
+    const show = () => setCovered(false);
+    const onVisibility = () => document.hidden && hide();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "PrintScreen") return;
+      hide();
+      void navigator.clipboard?.writeText("").catch(() => undefined);
+    };
+    window.addEventListener("blur", hide);
+    window.addEventListener("focus", show);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("keyup", onKey);
+    return () => {
+      window.removeEventListener("blur", hide);
+      window.removeEventListener("focus", show);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("keyup", onKey);
+    };
+  }, [url]);
   const title = gone ? "Expired" : viewed ? "Opened" : "Photo";
   const sub = sending
     ? phaseText(f)
@@ -524,7 +567,19 @@ const ViewOnceCard: React.FC<{ m: IChatMessage; f: IFileInfo; mine: boolean; onC
             <X size={20} />
           </button>
         </div>
-        {url && <img className="hdchat-viewonce-img" src={url} alt="View-once photo" draggable={false} onContextMenu={(e) => e.preventDefault()} />}
+        {url && (
+          <div className={`hdchat-viewonce-frame${covered ? " is-covered" : ""}`} onContextMenu={(e) => e.preventDefault()}>
+            <img className="hdchat-viewonce-img" src={url} alt="View-once photo" draggable={false} />
+            <div className="hdchat-viewonce-mark" style={{ backgroundImage: `url("${mark}")` }} aria-hidden="true" />
+            {covered && (
+              <button type="button" className="hdchat-viewonce-cover" onClick={() => setCovered(false)}>
+                Hidden while this window isn't in front.
+                <br />
+                Click to show it again.
+              </button>
+            )}
+          </div>
+        )}
       </Modal>
     </>
   );
