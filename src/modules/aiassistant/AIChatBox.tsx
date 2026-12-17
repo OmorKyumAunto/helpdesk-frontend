@@ -15,7 +15,7 @@ const USAGE_URL = aiChatUrl.replace(/\/chat$/, "/usage");
 const SUGGESTIONS_EMPLOYEE = [
   "What assets are assigned to me?",
   "My laptop is running very slow",
-  "Outlook isn't receiving new emails",
+  "Gmail isn't receiving new emails",
   "How do I connect to the office Wi-Fi?",
 ];
 const SUGGESTIONS_STAFF = [
@@ -580,7 +580,7 @@ export default function AIChatBox({
       messages={msgs}
       typing={typing}
       inputValue={input}
-      inputPlaceholder={listening ? "Listening… speak now" : "Ask about IT, your assets or an SOP…"}
+      inputPlaceholder={listening ? "Listening… speak now" : "Type your question…"}
       onInputChange={setInput}
       onSend={send}
       onStop={stopStreaming}

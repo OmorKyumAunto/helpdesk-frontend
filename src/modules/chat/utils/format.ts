@@ -77,7 +77,7 @@ export const previewOf = (c: IConversation, myId: number | null) => {
   return `${who}${m.body || ""}`;
 };
 
-const chatty = (m: IChatMessage) => m.kind === "text" || m.kind === "voice";
+const chatty = (m: IChatMessage) => m.kind === "text" || m.kind === "voice" || m.kind === "file";
 
 /** Whether a message starts a new visual group (different sender or more than 5 minutes apart). */
 export const startsGroup = (prev: IChatMessage | undefined, m: IChatMessage) =>

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from "react";
 import { Popover, message as toast } from "antd";
-import { Mic, Pause, Play, Reply, Send, Trash2, X } from "lucide-react";
-import { IChatMessage, IReaction, IReplyRef, ITextMeta, IVoiceMeta } from "../types/chatTypes";
+import { Camera, FileText, Film, Mic, Pause, Play, Reply, Send, Trash2, X } from "lucide-react";
+import { FileCategory, IChatMessage, IFileMeta, IReaction, IReplyRef, ITextMeta, IVoiceMeta } from "../types/chatTypes";
+import { fileLabel } from "../utils/files";
 import { clockText } from "../utils/format";
 import { cycleSpeed, progressOf, seekVoice, toggleVoice, useVoicePlayback, voiceDurationMs } from "../utils/voice";
 
@@ -11,13 +12,30 @@ export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"
 export const replyOf = (m: IChatMessage) => (m.deleted ? undefined : (m.meta as ITextMeta | null)?.reply_to);
 
 /** What a reply shows of [m] (the server makes its own copy; this one is for the moment before it answers). */
-export const replyRefOf = (m: IChatMessage): IReplyRef => ({
-  id: m.id,
-  sender_id: m.sender_id,
-  sender_name: m.sender_name,
-  kind: m.kind === "voice" ? "voice" : "text",
-  text: m.kind === "voice" ? `Voice message (${clockText(voiceDurationMs(m))})` : (m.body || "").slice(0, 160),
-});
+export const replyRefOf = (m: IChatMessage): IReplyRef => {
+  const fm = m.kind === "file" ? (m.meta as IFileMeta | null) : null;
+  return {
+    id: m.id,
+    sender_id: m.sender_id,
+    sender_name: m.sender_name,
+    kind: m.kind === "voice" ? "voice" : m.kind === "file" ? "file" : "text",
+    text: m.kind === "voice" ? `Voice message (${clockText(voiceDurationMs(m))})` : fm ? fileLabel(fm) : (m.body || "").slice(0, 160),
+    ...(fm?.file ? { file: { category: fm.file.category, preview: fm.file.preview } } : {}),
+  };
+};
+
+/** The server's label starts with its own emoji ("📷 Photo", for older apps); the quote draws an icon instead. */
+const withoutIcon = (text: string) => text.replace(/^(\u{1F4F7}|\u{1F3AC}|\u{1F3B5}|\u{1F4C4}|\u{1F5DC}\u{FE0F}?|\u{1F4CE})\s*/u, "");
+
+/** The small icon before a quoted photo, video or file. */
+const FileKindIcon: React.FC<{ category?: FileCategory }> = ({ category }) =>
+  category === "image" ? <Camera size={12} aria-hidden="true" /> : category === "video" ? <Film size={12} aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />;
+
+/** A quoted photo or video's tiny picture. */
+const QuoteThumb: React.FC<{ reply: IReplyRef }> = ({ reply }) =>
+  reply.kind === "file" && reply.file?.preview && !reply.deleted ? (
+    <img className="hdchat-quote-thumb" src={`data:image/jpeg;base64,${reply.file.preview}`} alt="" aria-hidden="true" />
+  ) : null;
 
 /** My reactions with mine set to [emoji] (or taken away when null). */
 export const withMine = (reactions: IReaction[] | undefined, myId: number, emoji: string | null): IReaction[] => {
@@ -53,10 +71,15 @@ export const ReplyQuote: React.FC<{ reply: IReplyRef; myId: number | null; onJum
         <>
           <Mic size={12} aria-hidden="true" /> {reply.text}
         </>
+      ) : reply.kind === "file" ? (
+        <>
+          <FileKindIcon category={reply.file?.category} /> {withoutIcon(reply.text)}
+        </>
       ) : (
         reply.text
       )}
     </span>
+    <QuoteThumb reply={reply} />
   </button>
 );
 
@@ -226,9 +249,11 @@ export const ReplyBar: React.FC<{ m: IChatMessage; myId: number | null; onCancel
       <div className="hdchat-replybar-text">
         <strong>Replying to {m.sender_id === myId ? "yourself" : m.sender_name || "this message"}</strong>
         <span>
-          {ref.kind === "voice" && <Mic size={12} aria-hidden="true" />} {ref.text}
+          {ref.kind === "voice" && <Mic size={12} aria-hidden="true" />}
+          {ref.kind === "file" && <FileKindIcon category={ref.file?.category} />} {ref.text}
         </span>
       </div>
+      <QuoteThumb reply={ref} />
       <button type="button" className="hdchat-replybar-close" onClick={onCancel} aria-label="Cancel reply">
         <X size={16} />
       </button>

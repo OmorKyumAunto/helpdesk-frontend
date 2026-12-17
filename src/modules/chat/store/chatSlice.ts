@@ -1,5 +1,5 @@
 import { createSlice, PayloadAction } from "@reduxjs/toolkit";
-import { IChatMessage, IParticipant, IReaction, IReceipt, ITextMeta } from "../types/chatTypes";
+import { IChatMessage, IFileInfo, IFileMeta, IParticipant, IReaction, IReceipt, ITextMeta } from "../types/chatTypes";
 
 /* Live chat state: messages of the chats opened in this tab, who is typing, who is online,
    and how far each member has read (for the ticks under my messages). */
@@ -121,6 +121,24 @@ const chatSlice = createSlice({
         m.failed = true;
       }
     },
+    /** Updates my file message while it is still mine only (preparing, uploading, checking). */
+    patchLocalFile: (s, a: PayloadAction<{ conversationId: number; clientId: string; patch: Partial<IFileInfo>; pending?: boolean; failed?: boolean }>) => {
+      const m = (s.messagesByConv[a.payload.conversationId] || []).find((x) => x.client_id === a.payload.clientId);
+      if (!m || m.id > 0 || m.kind !== "file") return; // the server's message has already taken its place
+      const meta = m.meta as IFileMeta | null;
+      if (meta?.file) meta.file = { ...meta.file, ...a.payload.patch };
+      if (a.payload.pending !== undefined) m.pending = a.payload.pending;
+      if (a.payload.failed !== undefined) m.failed = a.payload.failed;
+    },
+    /** The server refused my file (chat:file-status): it says why, and it won't be retried. */
+    fileRefused: (s, a: PayloadAction<{ conversationId: number; clientId: string; reason: string }>) => {
+      const m = (s.messagesByConv[a.payload.conversationId] || []).find((x) => x.client_id === a.payload.clientId);
+      if (!m || m.id > 0 || m.kind !== "file") return;
+      const meta = m.meta as IFileMeta | null;
+      if (meta?.file) meta.file = { ...meta.file, phase: undefined, refused: a.payload.reason };
+      m.pending = false;
+      m.failed = true;
+    },
     removeLocalMessage: (s, a: PayloadAction<{ conversationId: number; clientId: string }>) => {
       const list = s.messagesByConv[a.payload.conversationId];
       if (list) s.messagesByConv[a.payload.conversationId] = list.filter((m) => m.client_id !== a.payload.clientId || m.id > 0);
@@ -241,6 +259,8 @@ export const {
   messageEdited,
   upsertMessage,
   markFailed,
+  patchLocalFile,
+  fileRefused,
   removeLocalMessage,
   messageDeleted,
   setReactions,

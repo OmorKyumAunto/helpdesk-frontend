@@ -40,7 +40,7 @@ export interface IPin {
   pinned_at: string;
   sender_id: number | null;
   sender_name: string | null;
-  kind: "text" | "voice";
+  kind: "text" | "voice" | "file";
   text: string;
   created_at: string;
 }
@@ -83,9 +83,11 @@ export interface IReplyRef {
   id: number;
   sender_id: number | null;
   sender_name: string | null;
-  kind: "text" | "voice";
+  kind: "text" | "voice" | "file";
   text: string;
   deleted?: boolean;
+  /** a quoted photo or file: its kind and tiny preview */
+  file?: { category: FileCategory; preview?: string };
 }
 
 /** A text's details: forwarded and/or a reply. */
@@ -97,6 +99,42 @@ export interface ITextMeta {
 /** A voice message: its length and loudness bars (0-100). local_url: my recording while it is being sent. */
 export interface IVoiceMeta {
   voice: { mime?: string; duration_ms: number; size?: number; waveform?: number[]; local_url?: string };
+  reply_to?: IReplyRef;
+}
+
+export type FileCategory = "image" | "video" | "audio" | "document" | "archive";
+
+/**
+ * A photo, video or file. The server sends what to show (never where it is stored); state says when the
+ * file expired or was removed. The local_ fields only exist on my own message while it is being sent.
+ */
+export interface IFileInfo {
+  /** the file's id ("" until the server has given one) */
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  category: FileCategory;
+  width?: number;
+  height?: number;
+  duration_ms?: number;
+  /** a tiny blurred JPEG (base64), shown while the real picture loads */
+  preview?: string;
+  state?: "expired" | "removed";
+  /** local only: my file while it uploads */
+  local_url?: string;
+  /** local only: 0..1 while uploading */
+  progress?: number;
+  /** local only: what is happening to my file */
+  phase?: "preparing" | "uploading" | "waiting" | "checking";
+  /** local only: why the server refused it (no retry then) */
+  refused?: string;
+}
+
+export interface IFileMeta {
+  file: IFileInfo;
+  caption?: string;
+  forwarded?: true;
   reply_to?: IReplyRef;
 }
 
@@ -112,9 +150,9 @@ export interface IChatMessage {
   conversation_id: number;
   sender_id: number | null;
   sender_name: string | null;
-  kind: "text" | "voice" | "call" | "system";
+  kind: "text" | "voice" | "file" | "call" | "system";
   body: string | null;
-  meta: ICallMeta | ISystemMeta | IForwardMeta | ITextMeta | IVoiceMeta | null;
+  meta: ICallMeta | ISystemMeta | IForwardMeta | ITextMeta | IVoiceMeta | IFileMeta | null;
   /** everyone's reactions (texts and voice messages) */
   reactions?: IReaction[];
   client_id: string | null;
@@ -185,6 +223,16 @@ export interface IConversationDetails extends IConversation {
 export interface IMessagesPage {
   messages: IChatMessage[];
   has_more: boolean;
+}
+
+/** A chat's photos and videos, other files, or texts with a web address (newest first). */
+export type MediaKind = "media" | "files" | "links";
+export interface IMediaPage {
+  type: MediaKind;
+  items: IChatMessage[];
+  has_more: boolean;
+  /** how many of each there are (first page only) */
+  counts?: Record<MediaKind, number>;
 }
 
 export interface IUnreadCount {

@@ -1,8 +1,10 @@
 import React, { useState } from "react";
-import { Dropdown, Popover, Tooltip, message as toast } from "antd";
+import { Dropdown, Modal, Popover, Tooltip, message as toast } from "antd";
 import type { MenuProps } from "antd";
-import { Check, CheckCheck, Clock3, Forward, MoreVertical, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Pin, Reply, RotateCcw, SmilePlus, Users, Video } from "lucide-react";
-import { ICallMeta, IChatMessage, ISystemMeta } from "../types/chatTypes";
+import { Ban, Check, CheckCheck, Clock3, Forward, MoreVertical, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Pin, Reply, RotateCcw, SmilePlus, Users, Video } from "lucide-react";
+import { ICallMeta, IChatMessage, IFileMeta, ISystemMeta } from "../types/chatTypes";
+import { downloadFile } from "../utils/files";
+import FileMessage, { AlbumGrid } from "./FileMessage";
 import { callLabel, durationText, timeOf } from "../utils/format";
 import ChatAvatar from "./ChatAvatar";
 import { QuickReactions, ReactionPill, ReplyQuote, VoicePlayer, myReaction, replyOf } from "./MessageExtras";
@@ -10,14 +12,17 @@ import { QuickReactions, ReactionPill, ReplyQuote, VoicePlayer, myReaction, repl
 export type Tick = "pending" | "sent" | "delivered" | "read" | "failed";
 
 type Props = {
+  /** the message (for an album: its first photo, which carries the caption and the reply) */
   m: IChatMessage;
+  /** photos and videos sent together, drawn as one album (m is the first of them) */
+  album?: IChatMessage[];
   mine: boolean;
   isGroup: boolean;
   first: boolean; // starts a run of messages from the same person
   last: boolean; // ends that run (the time goes under it)
   tick: Tick;
   onDelete: (m: IChatMessage) => void;
-  onForward: (m: IChatMessage) => void;
+  onForward: (m: IChatMessage | IChatMessage[]) => void;
   onRetry: (m: IChatMessage) => void;
   onCallBack?: () => void;
   myId: number | null;
@@ -34,6 +39,8 @@ type Props = {
   pinned?: boolean;
   /** who has seen my message (groups) */
   onInfo?: (m: IChatMessage) => void;
+  /** stop one of my files on its way, or take away one the server refused */
+  onCancelFile?: (m: IChatMessage) => void;
 };
 
 /** How long after sending a text can still be edited (the server checks too). */
@@ -85,7 +92,7 @@ const TickIcon: React.FC<{ tick: Tick }> = ({ tick }) => {
   );
 };
 
-const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, onDelete, onForward, onRetry, onCallBack, myId, onReply, onReact, onJump, nameOf, onEdit, onPin, pinned = false, onInfo }) => {
+const MessageBubble: React.FC<Props> = ({ m, album, mine, isGroup, first, last, tick, onDelete, onForward, onRetry, onCallBack, myId, onReply, onReact, onJump, nameOf, onEdit, onPin, pinned = false, onInfo, onCancelFile }) => {
   const [picking, setPicking] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   if (m.kind === "system") {
@@ -145,15 +152,66 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, o
 
   const forwarded = !m.deleted && !!(m.meta as { forwarded?: boolean } | null)?.forwarded;
   const isText = m.kind === "text";
-  const live = m.id > 0 && !m.deleted && !m.pending && !m.failed; // can be replied to, reacted to…
+  const fileMeta = m.kind === "file" && !m.deleted ? (m.meta as IFileMeta | null) : null;
+  const file = fileMeta?.file;
+  const media = !!album || (!!file && !file.state && (file.category === "image" || file.category === "video"));
+  const doc = !!file && !media;
+  const refused = file?.refused;
+  const isLive = (x: IChatMessage) => x.id > 0 && !x.deleted && !x.pending && !x.failed;
+  const live = album ? album.every(isLive) : isLive(m); // can be replied to, reacted to…
+  const pendingNow = album ? album.some((x) => x.pending) : m.pending;
+  const lastOne = album ? album[album.length - 1] : m;
   const reply = replyOf(m);
   const mineReaction = myReaction(m, myId);
-  const menu: MenuProps = {
+  const albumMenu: MenuProps = {
+    items: [
+      ...(live ? [{ key: "reply", label: "Reply" }] : []),
+      ...(live ? [{ key: "download-all", label: `Download all (${album?.length || 0})` }] : []),
+      ...(fileMeta?.caption ? [{ key: "copy-caption", label: "Copy caption" }] : []),
+      ...(live ? [{ key: "forward", label: "Forward all" }] : []),
+      ...(onPin && live ? [{ key: "pin", label: pinned ? "Unpin" : "Pin" }] : []),
+      ...(onInfo && mine && isGroup && live ? [{ key: "info", label: "Seen by" }] : []),
+      ...(mine && live ? [{ key: "delete", label: "Delete all for everyone", danger: true }] : []),
+    ],
+    onClick: ({ key }) => {
+      const items = album || [];
+      if (key === "reply") onReply(m);
+      if (key === "copy-caption" && fileMeta?.caption) {
+        navigator.clipboard?.writeText(fileMeta.caption).then(() => toast.success("Copied"), () => {});
+      }
+      if (key === "download-all") {
+        // one after another (the browser may ask once to allow several downloads)
+        void (async () => {
+          for (const x of items) {
+            await downloadFile(x).catch(() => toast.error("Couldn't download one of the files."));
+            await new Promise((r) => window.setTimeout(r, 400));
+          }
+        })();
+      }
+      if (key === "forward") onForward(items);
+      if (key === "pin") onPin?.(m, !pinned);
+      if (key === "info") onInfo?.(lastOne);
+      if (key === "delete") {
+        Modal.confirm({
+          title: `Delete ${items.length} photos and videos for everyone?`,
+          content: "They will be removed from this chat for everyone in it.",
+          okText: "Delete",
+          okButtonProps: { danger: true },
+          cancelText: "Cancel",
+          centered: true,
+          onOk: () => items.forEach((x) => onDelete(x)),
+        });
+      }
+    },
+  };
+  const singleMenu: MenuProps = {
     items: [
       ...(live ? [{ key: "reply", label: "Reply" }] : []),
       ...(onEdit && canEditMessage(m, myId) ? [{ key: "edit", label: "Edit" }] : []),
       ...(isText && m.body ? [{ key: "copy", label: "Copy text" }] : []),
-      ...(isText && m.body && live ? [{ key: "forward", label: "Forward" }] : []),
+      ...(file && !file.state && live ? [{ key: "download", label: "Download" }] : []),
+      ...(fileMeta?.caption ? [{ key: "copy-caption", label: "Copy caption" }] : []),
+      ...(((isText && m.body) || (file && !file.state)) && live ? [{ key: "forward", label: "Forward" }] : []),
       ...(onPin && live ? [{ key: "pin", label: pinned ? "Unpin" : "Pin" }] : []),
       ...(onInfo && mine && isGroup && live ? [{ key: "info", label: "Seen by" }] : []),
       ...(mine && live ? [{ key: "delete", label: "Delete for everyone", danger: true }] : []),
@@ -164,12 +222,17 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, o
       if (key === "copy" && m.body) {
         navigator.clipboard?.writeText(m.body).then(() => toast.success("Copied"), () => {});
       }
+      if (key === "copy-caption" && fileMeta?.caption) {
+        navigator.clipboard?.writeText(fileMeta.caption).then(() => toast.success("Copied"), () => {});
+      }
+      if (key === "download") void downloadFile(m).catch((e: Error) => toast.error(e.message || "Couldn't download the file."));
       if (key === "forward") onForward(m);
       if (key === "pin") onPin?.(m, !pinned);
       if (key === "info") onInfo?.(m);
       if (key === "delete") onDelete(m);
     },
   };
+  const menu = album ? albumMenu : singleMenu;
 
   return (
     <div
@@ -178,7 +241,7 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, o
     >
       <div className="hdchat-stack">
         <div
-          className={`hdchat-bubble${m.deleted ? " is-deleted" : ""}${m.failed ? " is-failed" : ""}${m.kind === "voice" && !m.deleted ? " is-voice" : ""}`}
+          className={`hdchat-bubble${m.deleted ? " is-deleted" : ""}${m.failed ? " is-failed" : ""}${m.kind === "voice" && !m.deleted ? " is-voice" : ""}${file ? " is-file" : ""}${media ? " is-media" : ""}${doc ? " is-doc" : ""}${album ? " is-album" : ""}${media && !fileMeta?.caption ? " is-bare" : ""}`}
           onDoubleClick={live ? () => onReact(m, "❤️") : undefined}
         >
           {!mine && first && (
@@ -199,6 +262,19 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, o
             </div>
           ) : m.kind === "voice" ? (
             <VoicePlayer m={m} />
+          ) : m.kind === "file" ? (
+            <>
+              {album ? (
+                <AlbumGrid items={album} who={mine ? "You" : m.sender_name || undefined} onCancel={mine ? onCancelFile : undefined} />
+              ) : (
+                <FileMessage m={m} onCancel={mine && m.id < 0 && onCancelFile ? () => onCancelFile(m) : undefined} />
+              )}
+              {fileMeta?.caption && (
+                <div className="hdchat-text hdchat-caption">
+                  <Linkified text={fileMeta.caption} />
+                </div>
+              )}
+            </>
           ) : (
             <div className="hdchat-text">
               <Linkified text={m.body || ""} />
@@ -267,16 +343,26 @@ const MessageBubble: React.FC<Props> = ({ m, mine, isGroup, first, last, tick, o
           )}
         </div>
         <ReactionPill m={m} myId={myId} nameOf={nameOf} onReact={onReact} />
-        {m.failed ? (
+        {refused ? (
+          <span className="hdchat-refused" role="alert">
+            <Ban size={13} aria-hidden="true" />
+            <span>Not sent: {refused}</span>
+            {onCancelFile && (
+              <button type="button" onClick={() => onCancelFile(m)}>
+                Remove
+              </button>
+            )}
+          </span>
+        ) : m.failed ? (
           <Tooltip title="Send again">
             <button type="button" className="hdchat-retry" onClick={() => onRetry(m)}>
               <RotateCcw size={13} /> Not sent · tap to retry
             </button>
           </Tooltip>
         ) : (
-          (last || m.pending) && (
+          (last || pendingNow) && (
             <span className="hdchat-meta">
-              {timeOf(m.created_at)}
+              {timeOf(lastOne.created_at)}
               {mine && !m.deleted && <TickIcon tick={tick} />}
             </span>
           )

@@ -6,8 +6,10 @@ import {
   IChatPerson,
   IConversation,
   IConversationDetails,
+  IMediaPage,
   IMessageReceipts,
   IMessagesPage,
+  MediaKind,
   IPin,
   IReaction,
   IReceipt,
@@ -242,6 +244,15 @@ export const chatEndPoint = api.injectEndpoints({
       keepUnusedDataFor: 0,
     }),
 
+    // a chat's media, files or links (newest first; ?before_id= for more, counts on the first page)
+    getChatMedia: build.query<HTTPResponse<IMediaPage>, { conversationId: number; type: MediaKind; beforeId?: number; limit?: number }>({
+      query: ({ conversationId, type, beforeId, limit }) => ({
+        url: `/chat/conversations/${conversationId}/media`,
+        params: { type, ...(limit ? { limit } : {}), ...(beforeId ? { before_id: beforeId } : {}) },
+      }),
+      keepUnusedDataFor: 0,
+    }),
+
     // who has read / received one of my messages
     getChatReceipts: build.query<HTTPResponse<IMessageReceipts>, number>({
       query: (id) => ({ url: `/chat/messages/${id}/receipts` }),
@@ -363,6 +374,8 @@ export const {
   useLazyGetChatContactsQuery,
   useLazyGetChatMessagesQuery,
   useLazySearchChatMessagesQuery,
+  useGetChatMediaQuery,
+  useLazyGetChatMediaQuery,
   useGetChatReceiptsQuery,
   useGetCallHistoryQuery,
   useLazyGetCallHistoryQuery,

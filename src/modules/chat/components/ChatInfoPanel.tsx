@@ -3,10 +3,12 @@ import { createPortal } from "react-dom";
 import { Button, Dropdown, Input, Modal, Popconfirm, Tooltip, message } from "antd";
 import type { MenuProps } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
-import { Building2, Check, IdCard, LogOut, Mail, MapPin, MoreHorizontal, Pencil, Phone, PhoneCall, Search, UserPlus, Video, X } from "lucide-react";
+import { ArrowLeft, Building2, Check, ChevronRight, IdCard, LogOut, Mail, MapPin, MoreHorizontal, Pencil, Phone, PhoneCall, Search, UserPlus, Video, X } from "lucide-react";
 import ChatAvatar from "./ChatAvatar";
 import ContactPicker from "./ContactPicker";
+import ChatMediaView, { MEDIA_PAGE, MediaThumb, useMediaViewer } from "./ChatMediaView";
 import {
+  useGetChatMediaQuery,
   useAddChatGroupMembersMutation,
   useLeaveChatGroupMutation,
   useRemoveChatGroupMemberMutation,
@@ -35,6 +37,8 @@ type Props = {
   /** opens the search bar in the conversation (a one-to-one chat has no search button of its own) */
   onSearch: () => void;
   onMessagePerson: (userId: number) => void;
+  /** goes to a message in the chat (from the media, files and links) */
+  onShowInChat?: (messageId: number) => void;
   /** the messenger's root: the card is centred over the whole messenger (falls back to in place) */
   container?: HTMLElement | null;
 };
@@ -68,7 +72,7 @@ const Detail: React.FC<{ icon: React.ReactNode; label: string; value?: string | 
 
 /* Details of the open chat as a card centred over the messenger (inside its window, not the page):
    the other person's profile, or a group's members with the admin actions. */
-const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, busy, liveCall, onCall, onSearch, onMessagePerson, container }) => {
+const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, busy, liveCall, onCall, onSearch, onMessagePerson, onShowInChat, container }) => {
   const [rename, { isLoading: renaming }] = useRenameChatGroupMutation();
   const [setGroupPhoto] = useSetChatGroupPhotoMutation();
   const [removeGroupPhoto] = useRemoveChatGroupPhotoMutation();
@@ -83,27 +87,58 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
   const [picking, setPicking] = useState(false);
   const [toAdd, setToAdd] = useState<IChatPerson[]>([]);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  // the card shows the chat's details, or its media, files and links
+  const [view, setView] = useState<"info" | "media">("info");
   useNow(30000, open);
 
-  // Esc closes the pane (the messenger window stays open, see ChatPanel), unless a dialog is up
+  // the newest media and how many there are of each, for the "Media, files and links" card
+  const { data: mediaRes, error: mediaError } = useGetChatMediaQuery(
+    { conversationId: c?.id || 0, type: "media", limit: MEDIA_PAGE },
+    { skip: !open || !c, refetchOnMountOrArgChange: true }
+  );
+  const firstMedia = mediaRes?.data;
+  const counts = firstMedia?.counts;
+  const total = counts ? counts.media + counts.files + counts.links : undefined;
+  const filesClosed = (mediaError as { status?: number } | undefined)?.status === 403;
+  const goToMessage = onShowInChat
+    ? (id: number) => {
+        onClose();
+        onShowInChat(id);
+      }
+    : undefined;
+  const { open: openViewer, viewer } = useMediaViewer(goToMessage);
+
+  // Esc closes the pane (the messenger window stays open, see ChatPanel), unless a dialog is up; on the
+  // media page it goes back to the details first
   useEffect(() => {
     if (!open) return;
     const t = window.setTimeout(() => closeRef.current?.focus(), 60);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || picking || editing) return;
-      if (document.querySelector(".ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)")) return;
-      onClose();
+      if (document.querySelector(".ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden), .ant-image-preview-wrap")) return;
+      if (view === "media") setView("info");
+      else onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(t);
       window.removeEventListener("keydown", onKey);
     };
-  }, [open, onClose, picking, editing]);
+  }, [open, onClose, picking, editing, view]);
 
   useEffect(() => {
     if (!open) setEditing(false);
   }, [open]);
+
+  // back to the details whenever the card opens again or another chat is shown
+  useEffect(() => {
+    setView("info");
+  }, [open, c?.id]);
+
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 });
+  }, [view]);
 
   const isGroup = c?.type === "group";
   const other = c && !isGroup ? c.participants.find((p) => p.id !== myId) : undefined;
@@ -184,23 +219,44 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
             transition={{ duration: 0.18 }}
           >
           <motion.section
-            className="hdchat-info"
+            // a new card for each view: the details pop open into the larger media window and back
+            key={view}
+            className={view === "media" ? "hdchat-info is-media" : "hdchat-info"}
             role="dialog"
             aria-modal="true"
-            aria-label={isGroup ? "Group info" : "Contact info"}
+            aria-label={view === "media" ? "Media, files and links" : isGroup ? "Group info" : "Contact info"}
             initial={{ opacity: 0, scale: 0.94, y: 14 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8, transition: { duration: 0.14 } }}
             transition={{ type: "spring", stiffness: 460, damping: 34 }}
           >
             <header className="hdchat-info-bar">
-              <h2>{isGroup ? "Group info" : "Contact info"}</h2>
+              {view === "media" ? (
+                <div className="hdchat-info-back">
+                  <button type="button" className="hdchat-icon-btn hdchat-round hdchat-soft" onClick={() => setView("info")} aria-label="Back to details">
+                    <ArrowLeft size={18} />
+                  </button>
+                  <span className="hdchat-media-title">
+                    <strong>Media, files and links</strong>
+                    <small>
+                      {c.title}
+                      {total !== undefined ? ` · ${total} ${total === 1 ? "item" : "items"}` : ""}
+                    </small>
+                  </span>
+                </div>
+              ) : (
+                <h2>{isGroup ? "Group info" : "Contact info"}</h2>
+              )}
               <button ref={closeRef} type="button" className="hdchat-icon-btn hdchat-round hdchat-soft" onClick={onClose} aria-label="Close details">
                 <X size={18} />
               </button>
             </header>
 
-            <div className="hdchat-info-body">
+            <div className="hdchat-info-body" ref={bodyRef}>
+              {view === "media" ? (
+                <ChatMediaView key={c.id} conversationId={c.id} myId={myId} scrollRoot={bodyRef} firstMedia={firstMedia} onShowInChat={goToMessage} />
+              ) : (
+              <>
               <div className="hdchat-info-hero">
                 <span className="hdchat-info-avatar">
                   {canAdmin ? (
@@ -307,6 +363,29 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
                 </section>
               )}
 
+              {/* like WhatsApp's "Media, links and docs": the newest photos and videos, all of it one click away */}
+              <section className="hdchat-info-card hdchat-media-card" aria-label="Media, files and links">
+                <button type="button" className="hdchat-media-head" onClick={() => setView("media")}>
+                  <span>Media, files and links</span>
+                  <span className="hdchat-media-head-count">
+                    {total !== undefined ? total : filesClosed ? "" : "…"}
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </span>
+                </button>
+                {filesClosed ? (
+                  <p className="hdchat-media-note">You're no longer in this chat, so its files can't be opened.</p>
+                ) : (
+                  firstMedia &&
+                  firstMedia.items.length > 0 && (
+                    <div className="hdchat-media-strip">
+                      {firstMedia.items.slice(0, 4).map((m, i) => (
+                        <MediaThumb key={m.id} m={m} root={bodyRef} onOpen={() => openViewer(firstMedia.items, i)} />
+                      ))}
+                    </div>
+                  )
+                )}
+              </section>
+
               {isGroup && (
                 <section className="hdchat-info-card" aria-label="Members">
                   <div className="hdchat-info-title">
@@ -347,6 +426,8 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
                   </button>
                 </Popconfirm>
               )}
+              </>
+              )}
             </div>
           </motion.section>
           </motion.div>
@@ -357,6 +438,7 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
   return (
     <>
       {container ? createPortal(card, container) : card}
+      {viewer}
 
       {c && (
           <Modal

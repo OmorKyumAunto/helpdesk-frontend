@@ -1,23 +1,20 @@
-/* Call sounds, made with the Web Audio API (no audio files). Original tones, written for this app:
-   - incoming call: a bright five-note mallet phrase (marimba-like), repeating,
-   - calling (outgoing): a calm two-pulse bell,
-   - someone joins / leaves a group call, call ended: soft two-note chimes.
-   A little room echo makes them warm instead of beepy. Browsers only allow sound after the user has
-   clicked something on the page; if they block it, the call still shows on screen. */
+/* Call sounds. Original sounds, written or made for this app:
+   - incoming call: a bubbly marimba ring every 3 s (sound file made with ElevenLabs, the same as the phone app),
+   - calling (outgoing): a soft chime every 3 s while it rings on the other side (sound file, the same as the phone app),
+   - someone joins / leaves a group call, call ended: soft two-note chimes made with the Web Audio API.
+   A little room echo makes the made-in-code chimes warm instead of beepy. Browsers only allow sound after the
+   user has clicked something on the page; if they block it, the call still shows on screen. */
+import ringUrl from "./sounds/dbl_ring.wav";
+import callingUrl from "./sounds/dbl_calling.wav";
 
 type Timbre = "mallet" | "bell";
 type Note = { f: number; at: number; len?: number; vol?: number; timbre?: Timbre };
-type Voice = { oscs: OscillatorNode[]; env: GainNode };
+type Voice = { srcs: AudioScheduledSourceNode[]; env: GainNode };
 
 // note frequencies (Hz)
-const G4 = 392.0;
 const C5 = 523.25;
 const E5 = 659.26;
 const G5 = 783.99;
-const C6 = 1046.5;
-const D6 = 1174.66;
-const E6 = 1318.51;
-const G6 = 1567.98;
 
 /* [frequency ratio, level, how long it rings relative to the note] */
 const PARTIALS: Record<Timbre, Array<[number, number, number]>> = {
@@ -33,29 +30,10 @@ const PARTIALS: Record<Timbre, Array<[number, number, number]>> = {
   ],
 };
 
-const RINGTONE: Note[] = [
-  { f: G5, at: 0, vol: 0.3 },
-  { f: C6, at: 0.12, vol: 0.3 },
-  { f: E6, at: 0.24, vol: 0.3 },
-  { f: D6, at: 0.46, vol: 0.3 },
-  { f: G6, at: 0.58, len: 1.4, vol: 0.34 },
-];
-const RINGTONE_EVERY_MS = 2600;
-
-const RINGBACK: Note[] = [
-  { f: C5, at: 0, len: 1.3, vol: 0.1, timbre: "bell" },
-  { f: G5, at: 0, len: 1.3, vol: 0.06, timbre: "bell" },
-  { f: C5, at: 0.6, len: 1.5, vol: 0.1, timbre: "bell" },
-  { f: G5, at: 0.6, len: 1.5, vol: 0.06, timbre: "bell" },
-];
-const RINGBACK_EVERY_MS = 3200;
-
-/* "Calling…" (their phone hasn't rung yet): one quiet low bell, so "Ringing…" is clearly different */
-const CALLING: Note[] = [
-  { f: G4, at: 0, len: 1.1, vol: 0.07, timbre: "bell" },
-  { f: C5, at: 0, len: 1.1, vol: 0.04, timbre: "bell" },
-];
-const CALLING_EVERY_MS = 3000;
+/* The ring (1.6 s) and the chime (2 s) repeat every 3 s: the pace the user picked them at, and the
+   phone app's pace (its locked-screen ring file is one ring + pause, 3 s long). */
+const RING = { url: ringUrl, vol: 0.9, everyMs: 3000 };
+const CALLING = { url: callingUrl, vol: 1, everyMs: 3000 };
 
 const END: Note[] = [
   { f: E5, at: 0, len: 0.5, vol: 0.16 },
@@ -105,7 +83,7 @@ const playNote = (ac: BaseAudioContext, out: AudioNode, note: Note, t0: number):
   env.gain.exponentialRampToValueAtTime(vol, start + 0.008);
   env.gain.exponentialRampToValueAtTime(0.0001, start + len);
   env.connect(out);
-  const oscs = PARTIALS[note.timbre ?? "mallet"].map(([ratio, level, ring]) => {
+  const srcs = PARTIALS[note.timbre ?? "mallet"].map(([ratio, level, ring]) => {
     const osc = ac.createOscillator();
     osc.type = "sine";
     osc.frequency.value = note.f * ratio;
@@ -118,7 +96,48 @@ const playNote = (ac: BaseAudioContext, out: AudioNode, note: Note, t0: number):
     osc.stop(start + len + 0.05);
     return osc;
   });
-  return { oscs, env };
+  return { srcs, env };
+};
+
+/** A sound file, played once at [vol] (no room echo: the files have their own). */
+const playBuffer = (ac: BaseAudioContext, buffer: AudioBuffer, vol: number, at: number): Voice => {
+  const src = ac.createBufferSource();
+  src.buffer = buffer;
+  const env = ac.createGain();
+  env.gain.value = vol;
+  src.connect(env);
+  env.connect(ac.destination);
+  src.start(at);
+  return { srcs: [src], env };
+};
+
+/* The sound files, fetched once (decoding needs an audio context, which browsers only start after a click,
+   so the bytes are kept and decoded on first play). */
+const fileBytes = new Map<string, Promise<ArrayBuffer | null>>();
+const bytesOf = (url: string) => {
+  let bytes = fileBytes.get(url);
+  if (!bytes) {
+    bytes = fetch(url)
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .catch(() => null);
+    fileBytes.set(url, bytes);
+  }
+  return bytes;
+};
+/** decodeAudioData takes the bytes over, so each decode gets its own copy. */
+const decode = async (ac: BaseAudioContext, url: string) => {
+  const bytes = await bytesOf(url);
+  if (!bytes) {
+    fileBytes.delete(url); // try the download again next time
+    return null;
+  }
+  return ac.decodeAudioData(bytes.slice(0)).catch(() => null);
+};
+
+/** Fetches the ring and the calling chime ahead of time, so the first ring isn't late. */
+export const preloadCallSounds = () => {
+  bytesOf(RING.url);
+  bytesOf(CALLING.url);
 };
 
 /* ── Live playback ── */
@@ -126,7 +145,12 @@ const playNote = (ac: BaseAudioContext, out: AudioNode, note: Note, t0: number):
 let ctx: AudioContext | null = null;
 let out: AudioNode | null = null;
 let loop: number | null = null;
+/** The sound file [loop] repeats. */
+let looping: string | null = null;
+/** Goes up on every stop, so a sound file that finishes decoding after the stop isn't played. */
+let generation = 0;
 const voices = new Set<Voice>();
+const decoded = new Map<string, Promise<AudioBuffer | null>>();
 
 const live = () => {
   if (!ctx) {
@@ -139,27 +163,51 @@ const live = () => {
   return ctx;
 };
 
+const track = (voice: Voice) => {
+  voices.add(voice);
+  voice.srcs[0].onended = () => voices.delete(voice);
+};
+
 const play = (notes: Note[]) => {
   const ac = live();
   if (!ac || !out) return;
   const t0 = ac.currentTime + 0.02;
-  notes.forEach((note) => {
-    const voice = playNote(ac, out as AudioNode, note, t0);
-    voices.add(voice);
-    voice.oscs[0].onended = () => voices.delete(voice);
+  notes.forEach((note) => track(playNote(ac, out as AudioNode, note, t0)));
+};
+
+const playFile = (file: { url: string; vol: number }) => {
+  const ac = live();
+  if (!ac) return;
+  const gen = generation;
+  let buffer = decoded.get(file.url);
+  if (!buffer) {
+    buffer = decode(ac, file.url).then((b) => {
+      if (!b) decoded.delete(file.url);
+      return b;
+    });
+    decoded.set(file.url, buffer);
+  }
+  buffer.then((b) => {
+    if (!b || gen !== generation) return;
+    track(playBuffer(ac, b, file.vol, ac.currentTime + 0.02));
   });
 };
 
-const repeat = (notes: Note[], everyMs: number) => {
+const repeat = (file: { url: string; vol: number; everyMs: number }) => {
+  // "Calling…" turning into "Ringing…" is the same chime: keep it going instead of cutting it off
+  if (loop !== null && looping === file.url) return;
   stopTones();
-  play(notes);
-  loop = window.setInterval(() => play(notes), everyMs);
+  looping = file.url;
+  playFile(file);
+  loop = window.setInterval(() => playFile(file), file.everyMs);
 };
 
-/** Stops the ringing at once (fades the notes already playing in 50 ms). */
+/** Stops the ringing at once (fades the sounds already playing in 50 ms). */
 export const stopTones = () => {
+  generation += 1;
   if (loop !== null) window.clearInterval(loop);
   loop = null;
+  looping = null;
   if (!ctx) return;
   const now = ctx.currentTime;
   voices.forEach((voice) => {
@@ -167,7 +215,7 @@ export const stopTones = () => {
       voice.env.gain.cancelScheduledValues(now);
       voice.env.gain.setValueAtTime(Math.max(0.0001, voice.env.gain.value), now);
       voice.env.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
-      voice.oscs.forEach((osc) => osc.stop(now + 0.06));
+      voice.srcs.forEach((src) => src.stop(now + 0.06));
     } catch {
       // already finished
     }
@@ -176,13 +224,13 @@ export const stopTones = () => {
 };
 
 /** Incoming call. */
-export const playRingtone = () => repeat(RINGTONE, RINGTONE_EVERY_MS);
+export const playRingtone = () => repeat(RING);
 
 /** Outgoing call, while it rings on the other side. */
-export const playRingback = () => repeat(RINGBACK, RINGBACK_EVERY_MS);
+export const playRingback = () => repeat(CALLING);
 
-/** "Calling…": until their phone or browser actually rings (then playRingback). */
-export const playCalling = () => repeat(CALLING, CALLING_EVERY_MS);
+/** "Calling…": until their phone or browser actually rings (then playRingback). The same soft chime. */
+export const playCalling = () => repeat(CALLING);
 
 /** Someone joined a group call. */
 export const playJoinTone = () => play(JOIN);
@@ -198,14 +246,15 @@ export const playEndTone = () => {
 
 /** All the tones one after another, rendered offline (for listening to them outside a call). */
 export const renderTonePreview = async (sampleRate = 48000) => {
-  const seconds = 17;
+  const seconds = 19;
   const ac = new OfflineAudioContext(2, sampleRate * seconds, sampleRate);
   const output = buildOutput(ac);
+  const [ring, calling] = await Promise.all([decode(ac, RING.url), decode(ac, CALLING.url)]);
   const schedule = (notes: Note[], at: number) => notes.forEach((note) => playNote(ac, output, note, at));
-  [0.2, 0.2 + RINGTONE_EVERY_MS / 1000, 0.2 + (2 * RINGTONE_EVERY_MS) / 1000].forEach((at) => schedule(RINGTONE, at));
-  [8.4, 8.4 + RINGBACK_EVERY_MS / 1000].forEach((at) => schedule(RINGBACK, at));
-  schedule(JOIN, 14.2);
-  schedule(LEAVE, 15.0);
-  schedule(END, 15.8);
+  if (ring) [0.2, 3.2, 6.2].forEach((at) => playBuffer(ac, ring, RING.vol, at));
+  if (calling) [9.4, 12.4].forEach((at) => playBuffer(ac, calling, CALLING.vol, at));
+  schedule(JOIN, 15.6);
+  schedule(LEAVE, 16.4);
+  schedule(END, 17.2);
   return ac.startRendering();
 };

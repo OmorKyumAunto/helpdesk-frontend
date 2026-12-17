@@ -8,16 +8,17 @@ import {
   useOpenDirectChatMutation,
   useSendChatMessageMutation,
 } from "../api/chatEndPoints";
-import { IChatMessage } from "../types/chatTypes";
+import { IChatMessage, IFileMeta } from "../types/chatTypes";
 import { newClientId } from "../utils/format";
+import { fileLabel } from "../utils/files";
 
 /* "Forward": pick chats and people, and the message's text is sent to each of them, marked "Forwarded".
    One list with one search box: the chats you already have (people and groups) first, then other people.
    The server copies the text from the original message (forward_of), so it is forwarded as it was written. */
 
 type Props = {
-  /** the message being forwarded; null keeps the dialog closed */
-  message: IChatMessage | null;
+  /** the message being forwarded (or every photo of an album, sent in order); null keeps the dialog closed */
+  message: IChatMessage | IChatMessage[] | null;
   onClose: () => void;
 };
 
@@ -37,6 +38,13 @@ const MAX_TARGETS = 10;
 
 const ForwardModal: React.FC<Props> = ({ message, onClose }) => {
   const open = !!message;
+  const list = message ? (Array.isArray(message) ? message : [message]) : [];
+  const quote =
+    list.length > 1
+      ? `🖼 ${list.length} photos and videos`
+      : list[0]?.kind === "file"
+        ? fileLabel(list[0].meta as IFileMeta | null)
+        : list[0]?.body;
   const [search, setSearch] = useState("");
   const [term, setTerm] = useState("");
   const [chosen, setChosen] = useState<Target[]>([]);
@@ -109,7 +117,7 @@ const ForwardModal: React.FC<Props> = ({ message, onClose }) => {
   };
 
   const submit = async () => {
-    if (!message || !chosen.length || sending) return;
+    if (!list.length || !chosen.length || sending) return;
     setSending(true);
     const failed: string[] = [];
     for (const t of chosen) {
@@ -117,7 +125,8 @@ const ForwardModal: React.FC<Props> = ({ message, onClose }) => {
         let conversationId = t.conversationId;
         if (!conversationId && t.userId) conversationId = (await openDirect(t.userId).unwrap()).data?.id;
         if (!conversationId) throw new Error("no chat");
-        await sendRest({ conversationId, body: message.body || "", client_id: newClientId(), forward_of: message.id }).unwrap();
+        // an album goes in the order it was sent
+        for (const one of list) await sendRest({ conversationId, body: one.body || "", client_id: newClientId(), forward_of: one.id }).unwrap();
       } catch {
         failed.push(t.name);
       }
@@ -181,7 +190,7 @@ const ForwardModal: React.FC<Props> = ({ message, onClose }) => {
         </div>
       }
     >
-      <blockquote className="hdchat-forward-quote">{message?.body}</blockquote>
+      <blockquote className="hdchat-forward-quote">{quote}</blockquote>
       {chosen.length > 0 && (
         <div className="hdchat-chips" aria-label="Forward to">
           {chosen.map((t) => (

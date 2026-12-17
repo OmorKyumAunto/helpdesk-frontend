@@ -20,7 +20,7 @@ import { socket } from "../../hooks/socket";
 import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
 import { pushDeviceId } from "../webpush/webPush";
 import ChatAvatar from "../chat/components/ChatAvatar";
-import { playCalling, playEndTone, playRingback, playRingtone, stopTones } from "./callTones";
+import { playCalling, playEndTone, playRingback, playRingtone, preloadCallSounds, stopTones } from "./callTones";
 import {
   DeviceChoice,
   DeviceKind,
@@ -685,6 +685,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setState((s) => ({ ...s, view })),
   );
   const rc = useRemoteControl(state.callId, state.phase === "active");
+  // the ring and the calling chime are sound files: fetch them now, so the first ring isn't late
+  useEffect(() => preloadCallSounds(), []);
   // controlling someone's PC: the call window opens full screen for precise pointing
   useEffect(() => {
     if (rc.role === "controller" && rc.state === "live") setState((s) => ({ ...s, view: "window", expanded: true }));
@@ -1108,14 +1110,9 @@ const CallCard: React.FC<{
 
   return (
     <div className="callcard-dock">
-      {/* a layout root: the pill's size animation is measured inside it, so dragging doesn't disturb it */}
-      <motion.div
-        layoutRoot
-        ref={drag.ref}
-        className={`callcard-drag${drag.dragging ? " is-dragging" : ""}`}
-        style={drag.style}
-        onPointerDown={drag.onPointerDown}
-      >
+      {/* a plain element, moved by usePillDrag: a motion transform here makes the pill's size animation jump
+          under the page zoom (see usePillDrag.ts) */}
+      <div ref={drag.ref} className={`callcard-drag${drag.dragging ? " is-dragging" : ""}`} onPointerDown={drag.onPointerDown}>
       <AnimatePresence>
         {visible && (
           <motion.div
@@ -1259,7 +1256,7 @@ const CallCard: React.FC<{
           </motion.div>
         )}
       </AnimatePresence>
-      </motion.div>
+      </div>
     </div>
   );
 };

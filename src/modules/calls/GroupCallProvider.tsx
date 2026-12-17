@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { message } from "antd";
 import { callNote, clearCallNote } from "./callNote";
-import { ChevronDown, Hand, Maximize2, MessageSquare, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, Video, VideoOff } from "lucide-react";
+import { ChevronDown, Hand, Maximize2, MessageSquare, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, UserMinus, UserPlus, Video, VideoOff } from "lucide-react";
+import AddPeopleModal from "./AddPeopleModal";
 import SignalBars from "./SignalBars";
 import { Quality, useConnectionQualities } from "./callQuality";
 import InCallChat, { useCallChatUnread } from "./InCallChat";
@@ -73,6 +74,12 @@ export type GroupRoom = {
   started_at: number;
   members: Member[];
   max: number;
+  /** who started the call: they can mute or remove people (2026-12-15) */
+  host_id?: number;
+  /** I'm in this call but not in the group (added from outside it): no group chat for me */
+  guest?: boolean;
+  /** people being rung now: members + ringing_count < max means more can be added */
+  ringing_count?: number;
 };
 
 type Phase = "idle" | "incoming" | "joining" | "active" | "ended";
@@ -128,6 +135,13 @@ type GroupCallApi = {
   chatOpen: boolean;
   toggleChat: () => void;
   chatUnread: number;
+  /** I started this call: I can mute or remove people */
+  isHost: boolean;
+  /** "Add people" stays on through the call until it's full (2026-12-15) */
+  canAdd: boolean;
+  openAdd: () => void;
+  /** the host mutes someone (they can unmute themselves) or takes them out of the call */
+  hostAction: (kind: "mute" | "remove", userId: number, name: string) => void;
 };
 
 type JoinReply = {
@@ -150,6 +164,7 @@ const ENDED_TEXT: Record<string, string> = {
   no_answer: "No one joined",
   everyone_left: "Everyone left",
   hangup: "Call ended",
+  removed: "The host removed you from the call",
 };
 
 const GroupCallContext = createContext<GroupCallApi | null>(null);
@@ -585,6 +600,28 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         ? { ...s, room: { ...s.room, members: s.room.members.map((m) => (m.id === userId ? { ...m, hand: raised } : m)) } }
         : s,
     );
+  /* ── adding people (anyone, as often as there's room) and the host's controls ── */
+  const [addOpen, setAddOpen] = useState(false);
+  const addPeople = (ids: number[]) =>
+    new Promise<string | null>((resolve) => {
+      const callId = callIdRef.current;
+      if (!callId || stateRef.current.phase !== "active") return resolve("This call has ended.");
+      socket.timeout(12000).emit("gcall:add", { call_id: callId, user_ids: ids }, (err: unknown, res?: { ok: boolean; message?: string }) => {
+        if (err || !res) return resolve("Couldn't add people. Check your connection and try again.");
+        resolve(res.ok ? null : res.message || "Couldn't add people to the call.");
+      });
+    });
+  const hostAction = (kind: "mute" | "remove", userId: number, name: string) => {
+    const callId = callIdRef.current;
+    if (!callId) return;
+    const first = name.split(" ")[0];
+    socket.timeout(8000).emit(kind === "mute" ? "gcall:mute" : "gcall:remove", { call_id: callId, user_id: userId }, (err: unknown, res?: { ok: boolean; message?: string }) => {
+      if (err || !res) return void message.error("Check your connection and try again.");
+      if (!res.ok) return void message.error(res.message || "That didn't work. Try again.");
+      message.success({ content: kind === "mute" ? `${first} is muted` : `${first} was removed from the call`, className: "gcall-toast" });
+    });
+  };
+
   const toggleHand = () => {
     const s = stateRef.current;
     const callId = callIdRef.current;
@@ -831,10 +868,10 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     };
 
-    const onEnded = (p: { call_id: string; reason: string }) => {
+    const onEnded = (p: { call_id: string; reason: string; by?: string }) => {
       if (p.call_id !== callIdRef.current) return;
       const s = stateRef.current;
-      const base = ENDED_TEXT[p.reason] || "Call ended";
+      const base = p.reason === "removed" && p.by ? `${p.by} removed you from the call` : ENDED_TEXT[p.reason] || "Call ended";
       cleanup(p.reason !== "no_answer" && s.joinedAt ? `${base} · ${fmtClock(Date.now() - s.joinedAt)}` : base);
     };
 
@@ -892,6 +929,24 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     };
 
+    // the host muted me: the mic goes off; I can turn it on again
+    const onMuted = (p: { call_id: string; by?: { name?: string } }) => {
+      if (p.call_id !== callIdRef.current) return;
+      const stream = localRef.current;
+      if (stream && !stateRef.current.muted) {
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = false;
+        });
+        setState((s) => ({ ...s, muted: true }));
+      }
+      message.info({ content: `${p.by?.name || "The host"} muted you. Unmute to talk.`, key: "gcall-muted", duration: 5, className: "gcall-toast" });
+    };
+    // the host took someone out of the call
+    const onRemoved = (p: { call_id: string; name?: string }) => {
+      if (p.call_id !== callIdRef.current) return;
+      message.info({ content: `${p.name || "Someone"} was removed from the call`, duration: 4, className: "gcall-toast" });
+    };
+
     // someone's connection came back: if this side made the offer and the audio is gone, try new paths
     const onPeerResumed = (p: { call_id: string; user_id: number }) => {
       if (p.call_id !== callIdRef.current) return;
@@ -908,6 +963,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     socket.on("gcall:signal", onSignal);
     socket.on("gcall:ended", onEnded);
     socket.on("gcall:hand", onHand);
+    socket.on("gcall:muted", onMuted);
+    socket.on("gcall:removed", onRemoved);
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     if (socket.connected) onConnect();
@@ -922,6 +979,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       socket.off("gcall:signal", onSignal);
       socket.off("gcall:ended", onEnded);
       socket.off("gcall:hand", onHand);
+      socket.off("gcall:muted", onMuted);
+      socket.off("gcall:removed", onRemoved);
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
     };
@@ -992,6 +1051,13 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       chatOpen,
       toggleChat: () => setChatOpen((v) => !v),
       chatUnread,
+      isHost: !!state.room && !!state.me && state.room.host_id === state.me.id,
+      canAdd:
+        state.phase === "active" &&
+        !!state.room &&
+        state.room.members.length + (state.room.ringing_count || 0) < (state.room.max || 8),
+      openAdd: () => setAddOpen(true),
+      hostAction,
     }),
     // the actions read live values through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1002,6 +1068,14 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     <GroupCallContext.Provider value={api}>
       {children}
       <div ref={audioBox} hidden />
+      <AddPeopleModal
+        open={addOpen && api.canAdd}
+        exclude={state.room ? state.room.members.map((m) => m.id) : []}
+        room={state.room ? Math.max(1, (state.room.max || 8) - state.room.members.length - (state.room.ringing_count || 0)) : 1}
+        onClose={() => setAddOpen(false)}
+        onAdd={addPeople}
+        note="They ring now. People outside this group join the call only, not the group."
+      />
       {createPortal(
         // ringing, joining and "call ended" always use the pill
         live && state.view === "window" ? (
@@ -1097,14 +1171,9 @@ const GroupCallCard: React.FC<{
 
   return (
     <div className="callcard-dock">
-      {/* a layout root: the pill's size animation is measured inside it, so dragging doesn't disturb it */}
-      <motion.div
-        layoutRoot
-        ref={drag.ref}
-        className={`callcard-drag${drag.dragging ? " is-dragging" : ""}`}
-        style={drag.style}
-        onPointerDown={drag.onPointerDown}
-      >
+      {/* a plain element, moved by usePillDrag: a motion transform here makes the pill's size animation jump
+          under the page zoom (see usePillDrag.ts) */}
+      <div ref={drag.ref} className={`callcard-drag${drag.dragging ? " is-dragging" : ""}`} onPointerDown={drag.onPointerDown}>
       <AnimatePresence>
         {visible && (
           <motion.div
@@ -1264,7 +1333,12 @@ const GroupCallCard: React.FC<{
                       >
                         <Hand size={19} />
                       </button>
-                      {room && (
+                      {api.canAdd && (
+                        <button type="button" className="callcard-btn is-mute" onClick={api.openAdd} aria-label="Add people" title="Add people">
+                          <UserPlus size={19} />
+                        </button>
+                      )}
+                      {room && !room.guest && (
                         <button
                           type="button"
                           className="callcard-btn is-mute"
@@ -1322,7 +1396,18 @@ const GroupCallCard: React.FC<{
                           <span className="gcall-row-name">
                             {m.name}
                             {isMe && <em> (you)</em>}
+                            {m.id === room?.host_id && <em className="gcall-host"> · Host</em>}
                           </span>
+                          {api.isHost && !isMe && (
+                            <span className="gcall-row-host">
+                              <button type="button" onClick={() => api.hostAction("mute", m.id, m.name)} aria-label={`Mute ${m.name}`} title="Mute">
+                                <MicOff size={14} />
+                              </button>
+                              <button type="button" className="is-remove" onClick={() => api.hostAction("remove", m.id, m.name)} aria-label={`Remove ${m.name} from the call`} title="Remove from call">
+                                <UserMinus size={14} />
+                              </button>
+                            </span>
+                          )}
                           {m.hand && (
                             <span className="gcall-row-hand" aria-label="Raised their hand" title="Raised their hand">
                               ✋
@@ -1354,7 +1439,7 @@ const GroupCallCard: React.FC<{
           </motion.div>
         )}
       </AnimatePresence>
-      </motion.div>
+      </div>
     </div>
   );
 };
@@ -1450,9 +1535,20 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
                   ✋
                 </span>
               )}
+              {api.isHost && !mine && (
+                <span className="gstage-host">
+                  <button type="button" onClick={() => api.hostAction("mute", m.id, m.name)} aria-label={`Mute ${m.name}`} title="Mute">
+                    <MicOff size={15} />
+                  </button>
+                  <button type="button" className="is-remove" onClick={() => api.hostAction("remove", m.id, m.name)} aria-label={`Remove ${m.name} from the call`} title="Remove from call">
+                    <UserMinus size={15} />
+                  </button>
+                </span>
+              )}
               <span className="gstage-label">
                 {shares && <MonitorUp size={12} />}
                 {mine ? (shares ? "Your screen" : "You") : shares ? `${m.name}'s screen` : m.name}
+                {m.id === room?.host_id && " · Host"}
                 {mine && state.muted && <MicOff size={12} />}
                 {!mine && link === "connecting" && " · connecting…"}
                 {!mine && link === "failed" && " · can't connect"}
@@ -1531,11 +1627,16 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
         >
           <Hand size={20} />
         </button>
+        {api.canAdd && (
+          <button type="button" className="vstage-btn" onClick={api.openAdd} aria-label="Add people" data-tip="Add people">
+            <UserPlus size={20} />
+          </button>
+        )}
         <button
           type="button"
           className={`vstage-btn${api.chatOpen ? " is-active" : ""}`}
           onClick={api.toggleChat}
-          disabled={!room}
+          disabled={!room || !!room.guest}
           aria-label={api.chatOpen ? "Hide chat" : api.chatUnread ? `Chat, ${api.chatUnread} new` : "Chat"}
           aria-pressed={api.chatOpen}
           data-tip={api.chatOpen ? "Hide chat" : "Chat"}

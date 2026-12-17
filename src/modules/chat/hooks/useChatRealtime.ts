@@ -43,7 +43,7 @@ export const useChatRealtime = (myId: number | null) => {
       if (message.kind === "call") dispatch(chatEndPoint.util.invalidateTags(["chat_calls"]));
       const mine = message.sender_id === myIdRef.current;
       const looking = store.getState().chat.activeConversationId === message.conversation_id && document.visibilityState === "visible";
-      if (!mine && (message.kind === "text" || message.kind === "voice") && !looking) playMessagePing();
+      if (!mine && (message.kind === "text" || message.kind === "voice" || message.kind === "file") && !looking) playMessagePing();
     };
 
     const onReceipt = (r: IReceipt) => {

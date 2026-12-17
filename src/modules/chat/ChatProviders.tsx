@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { socket } from "../../hooks/socket";
 import { useAppDispatch, useAppSelector } from "../../app/store/store";
 import { CallProvider } from "../calls/CallProvider";
@@ -6,6 +6,7 @@ import { useGetChatMeQuery } from "./api/chatEndPoints";
 import { useChatRealtime } from "./hooks/useChatRealtime";
 import { resetChat } from "./store/chatSlice";
 import { resetPhotoLookups } from "./utils/photos";
+import { resetFileState } from "./utils/files";
 import ChatPanel from "./ChatPanel";
 
 /* Opens the live connection while someone is signed in, keeps chat state in sync and mounts the
@@ -16,6 +17,14 @@ const ChatProviders: React.FC<{ children: React.ReactNode; launcher?: boolean }>
   const { data: meRes } = useGetChatMeQuery(undefined, { skip: !token });
 
   useChatRealtime(meRes?.data?.id ?? null);
+
+  // the sign-in this page last ran with: a different one (signed out, or someone else signed in) stops the
+  // files still on their way and forgets the file links and local copies of the one before
+  const lastToken = useRef(token);
+  useEffect(() => {
+    if (lastToken.current && lastToken.current !== token) resetFileState();
+    lastToken.current = token;
+  }, [token]);
 
   useEffect(() => {
     if (!token) {

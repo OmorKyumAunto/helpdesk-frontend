@@ -974,3 +974,31 @@ body.hdcall-fills-screen .hdchat-heads { display: none !important; }
   .vstage.has-chat .vstage-local { display: none; }
   .gstage.has-chat .gstage-grid { padding-right: 14px; }
 }
+
+/* ── The host's controls (2026-12-15): who started the call can mute someone or take them out ──
+   In the people list: two small round buttons at the end of each row. On a video tile: the same two,
+   top right, shown when the pointer is on the tile (always on touch screens and for keyboard focus). */
+.gcall-host { color: #fde68a; font-style: normal; }
+.gcall-row-host { flex: none; display: inline-flex; gap: 4px; margin-left: 4px; }
+.gcall-row-host button,
+.gstage-host button {
+  display: grid; place-items: center; border: 0; cursor: pointer; color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background 0.15s, transform 0.15s;
+}
+.gcall-row-host button { width: 26px; height: 26px; border-radius: 50%; }
+.gcall-row-host button:hover, .gstage-host button:hover { background: rgba(255, 255, 255, 0.24); }
+.gcall-row-host button.is-remove:hover, .gstage-host button.is-remove:hover { background: #e5484d; }
+.gcall-row-host button:focus-visible, .gstage-host button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+.gcall-row-host button:active, .gstage-host button:active { transform: scale(0.92); }
+.gstage-host {
+  position: absolute; z-index: 3; right: 10px; top: 10px; display: inline-flex; gap: 6px;
+  opacity: 0; transition: opacity 0.15s;
+}
+.gstage-host button {
+  width: 32px; height: 32px; border-radius: 50%;
+  background: rgba(14, 20, 26, 0.55); border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+}
+.gstage-tile:hover .gstage-host, .gstage-host:focus-within { opacity: 1; }
+@media (hover: none) { .gstage-host { opacity: 1; } }

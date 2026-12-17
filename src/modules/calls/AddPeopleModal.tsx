@@ -15,9 +15,11 @@ type Props = {
   onClose: () => void;
   /** resolves to a message for the person when they couldn't be added */
   onAdd: (ids: number[]) => Promise<string | null>;
+  /** the line under the title (the 1:1 call's text when left out) */
+  note?: string;
 };
 
-const AddPeopleModal: React.FC<Props> = ({ open, exclude, room, onClose, onAdd }) => {
+const AddPeopleModal: React.FC<Props> = ({ open, exclude, room, onClose, onAdd, note }) => {
   const [chosen, setChosen] = useState<IChatPerson[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -58,7 +60,7 @@ const AddPeopleModal: React.FC<Props> = ({ open, exclude, room, onClose, onAdd }
       className="hdchat-modal"
     >
       <p className="hdchat-muted" style={{ margin: "-6px 0 12px", fontSize: 13 }}>
-        The call becomes a group call, in a group chat with all of you.
+        {note || "The call becomes a group call, in a group chat with all of you."}
       </p>
       <ContactPicker mode="multi" selected={chosen} onToggle={toggle} exclude={exclude} autoFocus />
     </Modal>

@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "antd";
 import { CheckCheck, Check, Clock3, Eye, Mic, Pencil, Pin, PinOff, Search, X } from "lucide-react";
 import { useGetChatReceiptsQuery, useLazySearchChatMessagesQuery } from "../api/chatEndPoints";
-import { IChatMessage, IChatPerson, IPin } from "../types/chatTypes";
+import { IChatMessage, IChatPerson, IFileMeta, IPin } from "../types/chatTypes";
+import { fileLabel } from "../utils/files";
 import { dayLabel, timeOf } from "../utils/format";
 import ChatAvatar from "./ChatAvatar";
 import { RingSpinner } from "./Loading";
@@ -234,7 +235,7 @@ const PeopleSection: React.FC<{ title: string; icon: React.ReactNode; people: IC
 export const SeenByModal: React.FC<{ message: IChatMessage | null; onClose: () => void }> = ({ message, onClose }) => {
   const { data, isFetching, isError } = useGetChatReceiptsQuery(message?.id || 0, { skip: !message, refetchOnMountOrArgChange: true });
   const r = message && data?.data?.message_id === message.id ? data.data : null;
-  const preview = useMemo(() => (message?.kind === "voice" ? "Voice message" : message?.body || ""), [message]);
+  const preview = useMemo(() => (message?.kind === "voice" ? "Voice message" : message?.kind === "file" ? fileLabel(message.meta as IFileMeta | null) : message?.body || ""), [message]);
   return (
     <Modal
       open={!!message}

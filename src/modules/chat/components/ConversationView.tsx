@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Modal, Tooltip, message as toast } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
-import { ArrowDown, ArrowLeft, Check, Info, Mic, Phone, PhoneCall, Search, Send, Video } from "lucide-react";
+import { ArrowDown, ArrowLeft, Check, ImageUp, Info, Mic, Paperclip, Phone, PhoneCall, Search, Send, Video } from "lucide-react";
 import { socket } from "../../../hooks/socket";
 import { useAppDispatch, useAppSelector } from "../../../app/store/store";
 import {
@@ -16,8 +16,11 @@ import {
   useSendChatVoiceMutation,
 } from "../api/chatEndPoints";
 import {
+  fileRefused,
   markFailed,
   mergeMessages,
+  patchLocalFile,
+  removeLocalMessage,
   messageEdited,
   prependMessages,
   seedMessages,
@@ -25,10 +28,28 @@ import {
   setReactions,
   upsertMessage,
 } from "../store/chatSlice";
-import { IChatMessage, IConversation, IPin, IReaction, ITextMeta, IVoiceMeta } from "../types/chatTypes";
+import { IChatMessage, IConversation, IFileInfo, IFileMeta, IPin, IReaction, ITextMeta, IVoiceMeta } from "../types/chatTypes";
 import { EditBar, PinnedBar, SearchPanel, SeenByModal } from "./ChatTools";
 import { dayLabel, lastSeenText, newClientId, startsGroup } from "../utils/format";
 import { VOICE_NOTES_ENABLED, rememberVoice, stopVoice } from "../utils/voice";
+import {
+  FileSendError,
+  MAX_FILES_PER_SEND,
+  SIGNED_OUT,
+  cancelUpload,
+  categoryOf,
+  checkPick,
+  completeUpload,
+  jobDone,
+  jobSwitch,
+  prepareFile,
+  rememberLocalFile,
+  signedInAs,
+  startUpload,
+  uploadTo,
+} from "../utils/files";
+import SendPreview, { Picked } from "./SendPreview";
+import { entryFirst, entryLast, groupAlbums } from "../utils/albums";
 import { useVoiceRecorder } from "../hooks/useVoiceRecorder";
 import { RecordingBar, ReplyBar, myReaction, replyRefOf, withMine } from "./MessageExtras";
 import { useCall } from "../../calls/CallProvider";
@@ -61,6 +82,20 @@ const EMPTY_PINS: IPin[] = [];
 // a chat opens with its latest 15 messages; scrolling up loads 15 older ones at a time
 const PAGE = 15;
 
+/** One file's place in a batch: settled once it is in the chat, refused, failed or stopped. */
+type Turn = { promise: Promise<void>; done: boolean; settle: () => void };
+const makeTurn = (): Turn => {
+  let open = () => {};
+  const turn: Turn = { promise: new Promise<void>((r) => (open = r)), done: false, settle: () => {} };
+  turn.settle = () => {
+    turn.done = true;
+    open();
+  };
+  return turn;
+};
+/** A file never waits longer than this for the one before it (e.g. that one's check is retried later). */
+const TURN_WAIT_MS = 120_000;
+
 const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMessagePerson, overlayRoot, preview, windowControls, hidden = false }) => {
   const dispatch = useAppDispatch();
   const { data: convRes, isLoading: convLoading } = useGetChatConversationQuery(conversationId);
@@ -88,7 +123,8 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   const [showJump, setShowJump] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [confirmGroupCall, setConfirmGroupCall] = useState<"audio" | "video" | null>(null);
-  const [forwarding, setForwarding] = useState<IChatMessage | null>(null);
+  // one message, or every photo of an album
+  const [forwarding, setForwarding] = useState<IChatMessage | IChatMessage[] | null>(null);
   const [replyTo, setReplyTo] = useState<IChatMessage | null>(null);
   const [editing, setEditing] = useState<IChatMessage | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -97,6 +133,24 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   const inputRef = useRef<TextAreaRef | null>(null);
   // my recordings, kept until the server has them (to send again after a failure)
   const voiceBlobs = useRef(new Map<string, Blob>());
+  // files picked (or dropped, or pasted) and not sent yet; the text box is their caption
+  const [picked, setPicked] = useState<Picked[]>([]);
+  const [original, setOriginal] = useState(false);
+  // text already typed in the message box becomes the first file's caption (and leaves the box once sent)
+  const draftRef = useRef("");
+  draftRef.current = draft;
+  const draftInCaption = useRef(false);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const fileInput = useRef<HTMLInputElement | null>(null);
+  // my files on their way: kept to cancel or send again. Files sent together keep their order: each one
+  // waits (`after`) until the one before it is in the chat, refused, failed or stopped (its `turn`).
+  // `owner`: who was signed in when it was picked; its requests stop if someone else signs in, and signing
+  // out stops it (utils/files resetFileState).
+  const fileJobs = useRef(
+    new Map<string, { file: File; original: boolean; owner: string; fileId?: string; abort?: AbortController; after?: Turn; turn: Turn }>()
+  );
+  const progressAt = useRef(new Map<string, number>());
   const [, setTick] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -208,6 +262,11 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
     setReplyTo(null);
     setEditing(null);
     setSearchOpen(false);
+    setPicked((list) => {
+      list.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb));
+      return [];
+    });
+    setOriginal(false);
   }, [conversationId]);
 
   const loadOlder = async () => {
@@ -278,6 +337,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   /* ── sending: shown at once, confirmed by the server (or marked "Not sent") ── */
   const deliver = (m: IChatMessage) => {
     if (m.kind === "voice") return deliverVoice(m);
+    if (m.kind === "file") return void deliverFile(m);
     const body = m.body || "";
     const clientId = m.client_id || newClientId();
     const replyId = (m.meta as ITextMeta | null)?.reply_to?.id;
@@ -329,6 +389,266 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
       .catch((e: { data?: { message?: string } }) => fail(e?.data?.message || "Voice message not sent."));
   };
 
+  /* ── photos, videos and files: picked → shown at once with progress → checked by the server → message ── */
+  const addFiles = useCallback((list: File[] | FileList | null) => {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    const ok: Picked[] = [];
+    for (const file of files) {
+      const problem = checkPick(file);
+      if (problem) {
+        toast.error(problem);
+        continue;
+      }
+      const cat = categoryOf(file.name);
+      ok.push({ key: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`, file, thumb: cat === "image" || cat === "video" ? URL.createObjectURL(file) : undefined });
+    }
+    if (!ok.length) return;
+    const typed = draftRef.current.trim().slice(0, 1000);
+    setPicked((prev) => {
+      const room = MAX_FILES_PER_SEND - prev.length;
+      if (ok.length > room) toast.info(`Up to ${MAX_FILES_PER_SEND} files at a time.`);
+      ok.slice(Math.max(0, room)).forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb));
+      const add = ok.slice(0, Math.max(0, room));
+      if (!prev.length && typed && add[0]) {
+        add[0] = { ...add[0], caption: typed };
+        draftInCaption.current = true;
+      }
+      return [...prev, ...add];
+    });
+    setEditing(null);
+  }, []);
+
+  const setCaption = (key: string, caption: string) => setPicked((list) => list.map((p) => (p.key === key ? { ...p, caption } : p)));
+
+  const removePicked = (key: string) =>
+    setPicked((list) => {
+      const p = list.find((x) => x.key === key);
+      if (p?.thumb) URL.revokeObjectURL(p.thumb);
+      const rest = list.filter((x) => x.key !== key);
+      if (!rest.length) draftInCaption.current = false;
+      return rest;
+    });
+  const clearPicked = () => {
+    draftInCaption.current = false; // closed without sending: what was typed stays in the message box
+    setPicked((list) => {
+      list.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb));
+      return [];
+    });
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const patchFile = (clientId: string, patch: Partial<IFileInfo>, flags: { pending?: boolean; failed?: boolean } = {}) =>
+    dispatch(patchLocalFile({ conversationId, clientId, patch, ...flags }));
+
+  /** Sends one of my file messages: prepare (shrink, fingerprint), ask for a link, upload, then the check. */
+  const deliverFile = async (m: IChatMessage) => {
+    const clientId = m.client_id || "";
+    const job = fileJobs.current.get(clientId);
+    const meta = m.meta as IFileMeta | null;
+    if (!job || !meta?.file) {
+      toast.error("This file is no longer available. Pick it again.");
+      return void dispatch(markFailed({ conversationId, clientId }));
+    }
+    job.abort = jobSwitch();
+    const signal = job.abort.signal;
+    // my turn: the file picked before this one is in the chat (or won't be); never more than 2 minutes
+    const myTurn = async () => {
+      if (job.after && !job.after.done) {
+        patchFile(clientId, { phase: "waiting" });
+        await Promise.race([job.after.promise, new Promise((r) => window.setTimeout(r, TURN_WAIT_MS))]);
+      }
+    };
+    try {
+      patchFile(clientId, { phase: "preparing", progress: 0, refused: undefined }, { pending: true, failed: false });
+      const prepared = await prepareFile(job.file, { original: job.original });
+      if (signal.aborted) return;
+      patchFile(clientId, { name: prepared.name, size: prepared.blob.size, mime: prepared.mime, width: prepared.width, height: prepared.height, duration_ms: prepared.duration_ms, preview: prepared.preview });
+      const details = {
+        name: prepared.name,
+        size: prepared.blob.size,
+        sha256: prepared.sha256,
+        caption: meta.caption || undefined,
+        reply_to: meta.reply_to?.id,
+        client_id: clientId,
+        preview: prepared.preview,
+        width: prepared.width,
+        height: prepared.height,
+        duration_ms: prepared.duration_ms,
+      };
+      let started = await startUpload(conversationId, { ...details, hold: !!job.after && !job.after.done }, job.owner);
+      if (started.status === "duplicate") {
+        // a file I sent before: it goes in at once, so only when it's its turn
+        await myTurn();
+        if (signal.aborted) return;
+        started = await startUpload(conversationId, details, job.owner);
+      }
+      if (started.status === "clean" && started.message) {
+        // the same file was sent before: no upload needed
+        job.turn.settle();
+        jobDone(job.abort);
+        fileJobs.current.delete(clientId);
+        if (meta.file.local_url) rememberLocalFile(started.file_id, meta.file.local_url);
+        dispatch(upsertMessage({ message: { ...started.message, pending: false, failed: false } }));
+        return;
+      }
+      job.fileId = started.file_id;
+      if (meta.file.local_url) rememberLocalFile(started.file_id, meta.file.local_url);
+      patchFile(clientId, { id: started.file_id, phase: "uploading", progress: 0 });
+      if (!started.upload) throw new FileSendError("The file couldn't be sent.", 500);
+      await uploadTo(
+        started.upload,
+        prepared.blob,
+        (fraction) => {
+          // at most ~8 redraws a second while uploading
+          const now = Date.now();
+          if (fraction < 1 && now - (progressAt.current.get(clientId) || 0) < 120) return;
+          progressAt.current.set(clientId, now);
+          patchFile(clientId, { progress: fraction });
+        },
+        signal
+      );
+      await myTurn();
+      if (signal.aborted) return;
+      patchFile(clientId, { phase: "checking", progress: 1 });
+      const done = await completeUpload(started.file_id, job.owner);
+      if (done.status === "blocked") dispatch(fileRefused({ conversationId, clientId, reason: done.reason || "This file can't be sent." }));
+      if (done.status !== "checking") {
+        job.turn.settle();
+        jobDone(job.abort);
+      }
+      // otherwise the message arrives (chat:message) once the server has checked it, or a refusal (chat:file-status);
+      // in case the live connection drops a refusal, the server is asked again now and then
+      if (done.status === "checking") void watchCheck(clientId, started.file_id);
+    } catch (e) {
+      const err = e as FileSendError;
+      // stopped (cancel, or signed out): nothing to say
+      if (signal.aborted || err.status === SIGNED_OUT) return;
+      job.turn.settle();
+      jobDone(job.abort);
+      if (err.status === 422 || err.status === 413) {
+        dispatch(fileRefused({ conversationId, clientId, reason: err.message }));
+      } else {
+        toast.error(err.message || "The file couldn't be sent.");
+        patchFile(clientId, { phase: undefined }, { pending: false, failed: true });
+      }
+    }
+  };
+
+  /** Asks the server where my file stands a few times while it is checked (5 s … 2 min), for a refusal sent
+   *  while this page's connection was down. (A file that went through arrives with the catch-up on reconnect.) */
+  const watchCheck = async (clientId: string, fileId: string) => {
+    for (const wait of [5, 15, 30, 60, 120]) {
+      await new Promise((r) => window.setTimeout(r, wait * 1000));
+      const job = fileJobs.current.get(clientId);
+      if (!job || job.turn.done || job.abort?.signal.aborted) return;
+      try {
+        const now = await completeUpload(fileId, job.owner);
+        if (now.status === "blocked") {
+          job.turn.settle();
+          jobDone(job.abort);
+          fileJobs.current.delete(clientId);
+          dispatch(fileRefused({ conversationId, clientId, reason: now.reason || "This file can't be sent." }));
+          return;
+        }
+        if (now.status === "clean") return;
+      } catch {
+        /* try again later */
+      }
+    }
+  };
+
+  /** Stops one of my files on its way (before it becomes a message). */
+  const cancelFile = useCallback(
+    (m: IChatMessage) => {
+      const clientId = m.client_id || "";
+      const job = fileJobs.current.get(clientId);
+      job?.abort?.abort();
+      job?.turn.settle();
+      if (job?.fileId) void cancelUpload(job.fileId, job.owner);
+      fileJobs.current.delete(clientId);
+      dispatch(removeLocalMessage({ conversationId, clientId }));
+    },
+    [conversationId, dispatch]
+  );
+
+  const sendFiles = () => {
+    if (!myId || !picked.length) return;
+    const now = Date.now();
+    const owner = signedInAs();
+    let before: Turn | undefined;
+    picked.forEach((p, i) => {
+      const clientId = newClientId();
+      const cat = categoryOf(p.file.name);
+      const turn = makeTurn();
+      fileJobs.current.set(clientId, { file: p.file, original, owner, after: before, turn });
+      before = turn;
+      const local: IChatMessage = {
+        id: -(now + i),
+        conversation_id: conversationId,
+        sender_id: myId,
+        sender_name: "You",
+        kind: "file",
+        body: null,
+        meta: {
+          file: {
+            id: "",
+            name: p.file.name,
+            size: p.file.size,
+            mime: p.file.type,
+            category: cat,
+            local_url: cat === "image" || cat === "video" ? p.thumb : undefined,
+            phase: "preparing",
+            progress: 0,
+          },
+          // each file its own caption; the reply goes with the first file
+          ...(p.caption?.trim() ? { caption: p.caption.trim() } : {}),
+          ...(i === 0 && replyTo ? { reply_to: replyRefOf(replyTo) } : {}),
+        },
+        client_id: clientId,
+        created_at: new Date(now + i).toISOString(),
+        deleted: false,
+        pending: true,
+      };
+      dispatch(upsertMessage({ message: local }));
+      void deliverFile(local);
+    });
+    stick.current = true;
+    setPicked([]); // the previews now belong to the messages
+    setOriginal(false);
+    if (draftInCaption.current) setDraft("");
+    draftInCaption.current = false;
+    setReplyTo(null);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  /* drag files onto the chat, or paste a screenshot */
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types || []).includes("Files");
+  const dropHandlers = {
+    onDragEnter: (e: React.DragEvent) => {
+      if (!hasFiles(e) || (conv && !conv.is_member)) return;
+      e.preventDefault();
+      dragDepth.current += 1;
+      setDragging(true);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (!dragDepth.current) setDragging(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      if (conv && !conv.is_member) return;
+      addFiles(e.dataTransfer.files);
+    },
+  };
+
   /* ── editing one of my texts: the composer holds it until saved (shown at once, put back on failure) ── */
   const startEdit = useCallback((m: IChatMessage) => {
     setReplyTo(null);
@@ -364,6 +684,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
 
   const send = () => {
     if (editing) return saveEdit(editing);
+    if (picked.length) return sendFiles();
     const body = draft.trim();
     if (!body || !myId) return;
     const local: IChatMessage = {
@@ -557,6 +878,32 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
     deliver(m);
   };
 
+  // my file is in the chat (the next one picked with it may go), or the server refused it: it says why (and it isn't retried)
+  useEffect(() => {
+    const onMessage = ({ message }: { message: IChatMessage }) => {
+      if (message?.kind !== "file" || !message.client_id || message.conversation_id !== conversationId) return;
+      const job = fileJobs.current.get(message.client_id);
+      if (!job) return;
+      job.turn.settle();
+      jobDone(job.abort);
+      fileJobs.current.delete(message.client_id);
+    };
+    const onStatus = (e: { conversation_id: number; client_id: string | null; status: string; reason: string | null }) => {
+      if (e.conversation_id !== conversationId || !e.client_id || e.status === "clean") return;
+      const job = fileJobs.current.get(e.client_id);
+      job?.turn.settle();
+      jobDone(job?.abort);
+      fileJobs.current.delete(e.client_id);
+      dispatch(fileRefused({ conversationId, clientId: e.client_id, reason: e.reason || "This file can't be sent." }));
+    };
+    socket.on("chat:message", onMessage);
+    socket.on("chat:file-status", onStatus);
+    return () => {
+      socket.off("chat:message", onMessage);
+      socket.off("chat:file-status", onStatus);
+    };
+  }, [conversationId, dispatch]);
+
   const remove = async (m: IChatMessage) => {
     try {
       await deleteMessage(m.id).unwrap();
@@ -615,9 +962,17 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
   })();
 
   const firstLoad = (loadingFirst || convLoading) && !messages.length;
+  const entries = useMemo(() => groupAlbums(messages), [messages]);
 
   return (
-    <section className="hdchat-conv" aria-label={conv ? `Chat with ${conv.title}` : "Chat"}>
+    <section className="hdchat-conv" aria-label={conv ? `Chat with ${conv.title}` : "Chat"} {...dropHandlers}>
+      {dragging && (
+        <div className="hdchat-drop" aria-hidden="true">
+          <ImageUp size={34} strokeWidth={1.6} />
+          <strong>Drop to send</strong>
+          <span>Photos, videos and files up to 25 MB</span>
+        </div>
+      )}
       <header className="hdchat-conv-head">
         <button type="button" className="hdchat-icon-btn hdchat-round hdchat-back" onClick={onBack} aria-label="Back to chats">
           <ArrowLeft size={19} />
@@ -693,6 +1048,8 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
         <PinnedBar pins={pins} myId={myId} canUnpin={!!conv?.is_member} onJump={(id) => void jumpTo(id)} onUnpin={(id) => pin(id, false)} />
       )}
 
+      {/* the thread and the message box; picked files cover both with their preview */}
+      <div className="hdchat-body">
       <div className="hdchat-scroll" ref={scrollRef} onScroll={onScroll}>
         <div className="hdchat-messages">
           {loadingOlder && (
@@ -713,12 +1070,17 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
               <p>{isGroup ? "Say hello to the group." : `Say hello to ${conv?.title?.split(" ")[0] || "them"}.`}</p>
             </div>
           ) : (
-            messages.map((m, i) => {
-              const prev = messages[i - 1];
-              const next = messages[i + 1];
+            entries.map((entry, i) => {
+              // a single message, or an album (several photos sent together) drawn as one bubble
+              const m = entryFirst(entry);
+              const end = entryLast(entry);
+              const album = entry.kind === "album" ? entry.items : undefined;
+              const prev = i > 0 ? entryLast(entries[i - 1]) : undefined;
+              const next = i < entries.length - 1 ? entryFirst(entries[i + 1]) : undefined;
               const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
-              const nextNewDay = !next || new Date(next.created_at).toDateString() !== new Date(m.created_at).toDateString();
+              const nextNewDay = !next || new Date(next.created_at).toDateString() !== new Date(end.created_at).toDateString();
               const mine = m.sender_id === myId;
+              const tick: Tick = !mine ? "sent" : album?.some((x) => x.pending || x.id < 0) ? "pending" : tickFor(end);
               return (
                 <React.Fragment key={m.client_id && m.id < 0 ? m.client_id : m.id}>
                   {newDay && (
@@ -728,11 +1090,12 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
                   )}
                   <MessageBubble
                     m={m}
+                    album={album}
                     mine={mine}
                     isGroup={!!isGroup}
                     first={newDay || startsGroup(prev, m)}
-                    last={nextNewDay || !next || startsGroup(m, next)}
-                    tick={mine ? tickFor(m) : "sent"}
+                    last={nextNewDay || !next || startsGroup(end, next)}
+                    tick={tick}
                     onDelete={remove}
                     onForward={setForwarding}
                     onRetry={retry}
@@ -742,8 +1105,9 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
                     onJump={jumpTo}
                     nameOf={nameOf}
                     onEdit={conv?.is_member ? startEdit : undefined}
-                    onPin={conv?.is_member && (m.kind === "text" || m.kind === "voice") ? pin : undefined}
-                    pinned={pinnedIds.has(m.id)}
+                    onPin={conv?.is_member && (m.kind === "text" || m.kind === "voice" || m.kind === "file") ? pin : undefined}
+                    onCancelFile={cancelFile}
+                    pinned={album ? album.some((x) => pinnedIds.has(x.id)) : pinnedIds.has(m.id)}
                     onInfo={isGroup ? setSeenBy : undefined}
                     onCallBack={m.kind === "call" && conv?.is_member && !busy ? () => startCall((m.meta as { media?: "audio" | "video" } | null)?.media === "video" ? "video" : "audio") : undefined}
                   />
@@ -773,11 +1137,28 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
         <div className="hdchat-composer is-closed">You're no longer a member of this group.</div>
       ) : (
         <div className={`hdchat-composer${replyTo || editing ? " has-reply" : ""}`}>
-          {editing ? <EditBar m={editing} onCancel={cancelEdit} /> : replyTo && <ReplyBar m={replyTo} myId={myId} onCancel={() => setReplyTo(null)} />}
+          {editing ? <EditBar m={editing} onCancel={cancelEdit} /> : replyTo && !picked.length && <ReplyBar m={replyTo} myId={myId} onCancel={() => setReplyTo(null)} />}
           {recorder.recording ? (
             <RecordingBar elapsed={recorder.elapsed} live={recorder.live} onCancel={recorder.cancel} onSend={() => void sendRecording()} />
           ) : (
           <>
+          {!editing && (
+            <Tooltip title="Send photos, videos or files">
+              <button type="button" className="hdchat-attach" onClick={() => fileInput.current?.click()} aria-label="Attach photos, videos or files">
+                <Paperclip size={20} strokeWidth={1.9} />
+              </button>
+            </Tooltip>
+          )}
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
           <Input.TextArea
             ref={inputRef}
             value={draft}
@@ -791,6 +1172,13 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
                 e.preventDefault();
                 setReplyTo(null);
               }
+            }}
+            onPaste={(e) => {
+              // a pasted screenshot (or copied files) opens the send preview
+              const files = Array.from(e.clipboardData?.files || []);
+              if (!files.length || editing) return;
+              e.preventDefault();
+              addFiles(files);
             }}
             onPressEnter={(e) => {
               if (e.shiftKey || e.nativeEvent.isComposing) return;
@@ -824,6 +1212,23 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
           )}
         </div>
       )}
+
+      {picked.length > 0 && (
+        <SendPreview
+          items={picked}
+          hd={original}
+          onHd={setOriginal}
+          onCaption={setCaption}
+          onRemove={removePicked}
+          onClose={clearPicked}
+          onAddMore={() => fileInput.current?.click()}
+          onAddFiles={addFiles}
+          onSend={sendFiles}
+          canAddMore={picked.length < MAX_FILES_PER_SEND}
+          reply={replyTo ? <ReplyBar m={replyTo} myId={myId} onCancel={() => setReplyTo(null)} /> : undefined}
+        />
+      )}
+      </div>
 
       <Modal
         open={!!confirmGroupCall}
@@ -887,6 +1292,10 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
           setSearchOpen(true);
         }}
         onMessagePerson={onMessagePerson}
+        onShowInChat={(id) => {
+          setInfoOpen(false);
+          void jumpTo(id);
+        }}
         container={overlayRoot}
       />
     </section>

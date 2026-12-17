@@ -336,7 +336,7 @@ export default function AIAssistantDock() {
                         setUnread(false);
                         setOpenBox("ai");
                         setMinimized(false);
-                        setMaximized(true);
+                        setMaximized(false);
                       }}
                     >
                       <ChatCircleDots size={21} weight="fill" />
