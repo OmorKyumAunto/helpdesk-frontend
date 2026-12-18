@@ -76,6 +76,8 @@ type Props = {
   hidden?: boolean;
   /** the messenger's root element: the chat details card is centred over it */
   overlayRoot?: HTMLElement | null;
+  /** a message to go to (a result of the search across all chats); `at` lets the same one be asked again */
+  jumpToMessage?: { id: number; at: number } | null;
 };
 
 const EMPTY: IChatMessage[] = [];
@@ -97,7 +99,7 @@ const makeTurn = (): Turn => {
 /** A file never waits longer than this for the one before it (e.g. that one's check is retried later). */
 const TURN_WAIT_MS = 120_000;
 
-const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMessagePerson, overlayRoot, preview, windowControls, hidden = false }) => {
+const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMessagePerson, overlayRoot, preview, windowControls, hidden = false, jumpToMessage = null }) => {
   const dispatch = useAppDispatch();
   const { data: convRes, isLoading: convLoading } = useGetChatConversationQuery(conversationId);
   const conv = convRes?.data;
@@ -121,6 +123,7 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
 
   const [draft, setDraft] = useState("");
   const [loadingFirst, setLoadingFirst] = useState(false);
+  const [firstFetched, setFirstFetched] = useState(false); // the latest page has come (a search result waits for it)
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -194,7 +197,10 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
       } catch {
         if (!cancelled && !known.length) toast.error("Couldn't load messages.");
       } finally {
-        if (!cancelled) setLoadingFirst(false);
+        if (!cancelled) {
+          setLoadingFirst(false);
+          setFirstFetched(true);
+        }
       }
     };
     run();
@@ -816,6 +822,19 @@ const ConversationView: React.FC<Props> = ({ conversationId, myId, onBack, onMes
     },
     [conversationId, dispatch, fetchMessages]
   );
+
+  // a message found by the search across all chats: go there once the chat's first messages are on screen
+  const jumpedTo = useRef(0);
+  useEffect(() => {
+    if (!jumpToMessage || jumpedTo.current === jumpToMessage.at || !firstFetched || !messages.length) return;
+    const want = jumpToMessage;
+    const t = window.setTimeout(() => {
+      jumpedTo.current = want.at;
+      stick.current = false; // stay at the message, not the newest one
+      void jumpTo(want.id);
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [jumpToMessage, firstFetched, messages.length, jumpTo]);
 
   /* ── pins: up to 3 per chat; anyone in it can pin or unpin ── */
   const pins: IPin[] = conv?.pins || EMPTY_PINS;

@@ -19,6 +19,7 @@ import { usePresence } from "../hooks/usePresence";
 import ConversationList from "../components/ConversationList";
 import CallHistory from "../components/CallHistory";
 import ConversationView from "../components/ConversationView";
+import MessageSearchResults from "../components/MessageSearchResults";
 import NewChatModal from "../components/NewChatModal";
 import WindowControls, { WindowActions } from "../components/WindowControls";
 import { OPEN_CHAT_EVENT } from "../utils/openChat";
@@ -70,6 +71,8 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState<"direct" | "group" | null>(null);
   const [root, setRoot] = useState<HTMLDivElement | null>(null); // the chat details card is centred over this
+  // a message picked from the search across all chats: its chat opens there
+  const [jump, setJump] = useState<{ conversationId: number; id: number; at: number } | null>(null);
 
   // The chat list: 10 chats, and 10 more each time it's scrolled to the end. Search and the Unread /
   // Groups / Archived filters run on the server, so they find older chats that aren't loaded yet.
@@ -191,7 +194,7 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={showCalls ? "Search calls" : "Search"}
+            placeholder={showCalls ? "Search calls" : "Search chats and messages"}
             aria-label={showCalls ? "Search calls" : "Search chats"}
           />
         </label>
@@ -252,6 +255,19 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
           }}
           search={search}
           emptyText={emptyText}
+          extra={
+            // 2 letters or more: the messages with those words, under the chats (not among archived chats)
+            query.length >= 2 && !archived ? (
+              <MessageSearchResults
+                query={query}
+                myId={myId}
+                onOpen={(conversationId, id) => {
+                  setJump({ conversationId, id, at: Date.now() });
+                  open(conversationId);
+                }}
+              />
+            ) : undefined
+          }
         />
         )}
         </div>
@@ -268,6 +284,7 @@ export default function ChatPage({ embedded = false, openConversation = null, wi
             overlayRoot={root}
             preview={activeConv || undefined}
             hidden={hidden}
+            jumpToMessage={jump && jump.conversationId === activeId ? jump : null}
             windowControls={windowActions ? <WindowControls {...windowActions} className="is-head" canMinimize /> : null}
           />
         ) : (

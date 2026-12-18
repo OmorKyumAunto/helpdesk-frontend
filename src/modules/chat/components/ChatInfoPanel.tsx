@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Button, Dropdown, Input, Modal, Popconfirm, Tooltip, message } from "antd";
+import { Button, Dropdown, Input, Modal, Popconfirm, Switch, Tooltip, message } from "antd";
 import type { MenuProps } from "antd";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, Building2, Check, ChevronRight, IdCard, LogOut, Mail, MapPin, MoreHorizontal, Pencil, Phone, PhoneCall, Search, UserPlus, Video, X } from "lucide-react";
+import { ArrowLeft, Bell, BellOff, Building2, Check, ChevronRight, IdCard, LogOut, Mail, MapPin, MoreHorizontal, Pencil, Phone, PhoneCall, Search, UserPlus, Video, X } from "lucide-react";
 import ChatAvatar from "./ChatAvatar";
 import ContactPicker from "./ContactPicker";
 import ChatMediaView, { MEDIA_PAGE, MediaThumb, useMediaViewer } from "./ChatMediaView";
@@ -11,6 +11,7 @@ import {
   useGetChatMediaQuery,
   useAddChatGroupMembersMutation,
   useLeaveChatGroupMutation,
+  useMuteChatMutation,
   useRemoveChatGroupMemberMutation,
   useRemoveChatGroupPhotoMutation,
   useRenameChatGroupMutation,
@@ -22,6 +23,7 @@ import { usePhoto } from "../utils/photos";
 import { IChatPerson, IConversationDetails } from "../types/chatTypes";
 import { useAppSelector } from "../../../app/store/store";
 import { lastSeenText } from "../utils/format";
+import { isMuted, MUTE_CHOICES, MuteFor, muteLabel } from "../utils/mute";
 import { useNow } from "../hooks/usePresence";
 import { PRESENCE_CLASS, presenceText } from "../utils/presence";
 
@@ -81,6 +83,15 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
   const [removeMember] = useRemoveChatGroupMemberMutation();
   const [setAdmin] = useSetChatGroupAdminMutation();
   const [leave, { isLoading: leaving }] = useLeaveChatGroupMutation();
+  const [mute, { isLoading: muting }] = useMuteChatMutation();
+  const setMute = async (forHow: MuteFor | "off") => {
+    if (!c) return;
+    try {
+      await mute({ id: c.id, for: forHow }).unwrap();
+    } catch {
+      message.error("That didn't work. Try again.");
+    }
+  };
   const presenceMap = useAppSelector((s) => s.chat.presenceMap);
   const lastSeenMap = useAppSelector((s) => s.chat.lastSeenMap);
   const [editing, setEditing] = useState(false);
@@ -89,6 +100,7 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
   const [toAdd, setToAdd] = useState<IChatPerson[]>([]);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [scrolled, setScrolled] = useState(false); // a hairline under the header once the details scroll
   // the card shows the chat's details, or its media, files and links
   const [view, setView] = useState<"info" | "media">("info");
   useNow(30000, open);
@@ -139,7 +151,8 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
 
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 });
-  }, [view]);
+    setScrolled(false);
+  }, [view, open]);
 
   const isGroup = c?.type === "group";
   const other = c && !isGroup ? c.participants.find((p) => p.id !== myId) : undefined;
@@ -222,7 +235,7 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
           <motion.section
             // a new card for each view: the details pop open into the larger media window and back
             key={view}
-            className={view === "media" ? "hdchat-info is-media" : "hdchat-info"}
+            className={view === "media" ? "hdchat-info is-media" : `hdchat-info${scrolled ? " is-scrolled" : ""}`}
             role="dialog"
             aria-modal="true"
             aria-label={view === "media" ? "Media, files and links" : isGroup ? "Group info" : "Contact info"}
@@ -253,7 +266,7 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
               </button>
             </header>
 
-            <div className="hdchat-info-body" ref={bodyRef}>
+            <div className="hdchat-info-body" ref={bodyRef} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}>
               {view === "media" ? (
                 <ChatMediaView key={c.id} conversationId={c.id} myId={myId} scrollRoot={bodyRef} firstMedia={firstMedia} onShowInChat={goToMessage} />
               ) : (
@@ -386,6 +399,30 @@ const ChatInfoPanel: React.FC<Props> = ({ open, onClose, conversation: c, myId, 
                   )
                 )}
               </section>
+
+              {/* like WhatsApp: no notifications or sound from this chat for a while (calls still ring) */}
+              {c.is_member && (
+                <section className="hdchat-info-card hdchat-mute-card" aria-label="Notifications">
+                  <span className="hdchat-mute-icon" aria-hidden="true">
+                    {isMuted(c) ? <BellOff size={16} /> : <Bell size={16} />}
+                  </span>
+                  <span className="hdchat-mute-text">
+                    <strong>Mute notifications</strong>
+                    <span>{isMuted(c) ? muteLabel(c.muted_until) : "Calls still ring when muted"}</span>
+                  </span>
+                  {isMuted(c) ? (
+                    <Switch checked loading={muting} onChange={() => setMute("off")} aria-label="Mute notifications" />
+                  ) : (
+                    <Dropdown
+                      trigger={["click"]}
+                      placement="bottomRight"
+                      menu={{ items: MUTE_CHOICES.map((m) => ({ key: m.key, label: m.label })), onClick: ({ key }) => setMute(key as MuteFor) }}
+                    >
+                      <Switch checked={false} loading={muting} aria-label="Mute notifications" />
+                    </Dropdown>
+                  )}
+                </section>
+              )}
 
               {isGroup && (
                 <section className="hdchat-info-card" aria-label="Members">

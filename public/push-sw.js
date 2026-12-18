@@ -93,6 +93,10 @@ self.addEventListener("push", (event) => {
         timestamp: Number(d.sent_at) || Date.now(),
         data: { url: urlFor(d) },
       });
+      // the message reached this computer: the sender sees ✓✓ delivered (the push's one-message token)
+      if (d.type === "chat_message" && d.delivered_token) {
+        await fetch(`${API}/chat/delivered-link?t=${encodeURIComponent(d.delivered_token)}`, { method: "POST", mode: "no-cors" }).catch(() => {});
+      }
     })()
   );
 });

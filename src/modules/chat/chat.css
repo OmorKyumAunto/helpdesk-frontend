@@ -228,6 +228,20 @@
   background: var(--hd-amber); color: #fff; font-size: 11px; font-weight: 600;
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
 }
+/* search across all chats: "Chats" and "Messages" over the two parts, the typed words in bold */
+.hdchat-section-label { padding: 12px 14px 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--hd-text-3); }
+.hdchat-hit-empty { padding: 4px 14px 10px; font-size: 13px; color: var(--hd-text-3); }
+.hdchat-hit { align-items: flex-start; }
+.hdchat-hit-text {
+  margin: 0; font-size: 13.5px; font-weight: 300; color: var(--hd-text-2); line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.hdchat-hit-text svg { vertical-align: -2px; margin-right: 4px; color: var(--hd-text-3); }
+.hdchat-hit-text b { font-weight: 500; color: var(--hd-text); }
+.hdchat-hit-text mark { background: none; color: var(--hd-green-ink); font-weight: 600; padding: 0; }
+/* a muted chat: a small crossed-out bell, and its count in grey (like WhatsApp) */
+.hdchat-item-muted { display: inline-flex; color: var(--hd-text-3); flex-shrink: 0; }
+.hdchat-item.is-muted .hdchat-badge { background: #b3b8c2; }
 .hdchat-item-menu {
   width: 24px; height: 24px; border: 0; border-radius: 8px; background: transparent;
   display: inline-flex; align-items: center; justify-content: center;
@@ -279,16 +293,6 @@
 }
 .hdchat-conv-sub { font-size: 12.5px; color: var(--hd-text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hdchat-conv-sub.is-online { color: var(--hd-text); }
-.hdchat-conv-sub.is-online::before {
-  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--hd-green); margin-right: 5px; vertical-align: 1px;
-}
-.hdchat-conv-sub.is-away::before,
-.hdchat-conv-sub.is-busy::before {
-  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--hd-amber); margin-right: 5px; vertical-align: 1px;
-}
-.hdchat-conv-sub.is-busy::before { background: var(--hd-red); }
 .hdchat-conv-sub.is-typing { color: var(--hd-green); }
 .hdchat-conv-actions { display: flex; align-items: center; gap: 8px; }
 .hdchat-join.ant-btn {
@@ -561,8 +565,7 @@
   width: min(400px, 100%);
   max-height: 100%;
   display: flex; flex-direction: column;
-  /* a soft mint band behind the title and the top of the avatar */
-  background: linear-gradient(180deg, #e3f1ea 0, #eef6f2 96px, #fff 96px);
+  background: #fff;
   border-radius: 26px;
   box-shadow: 0 32px 80px rgba(15, 23, 42, 0.3), 0 4px 14px rgba(15, 23, 42, 0.08);
   overflow: hidden;
@@ -596,11 +599,24 @@
 .hdchat-info.is-media .hdchat-media-file, .hdchat-info.is-media .hdchat-media-link { padding: 12px 10px; }
 .hdchat-info.is-media .hdchat-media-empty { padding-top: 60px; }
 .hdchat-info-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 14px 0 22px; flex-shrink: 0; }
+/* A soft mint band behind the title and the top of the avatar. The header holds its top part and the hero
+   the rest, so the band scrolls away with the avatar (it used to be painted on the card and stayed put,
+   and the avatar slid under the header, cut in half). A hairline under the header once the body scrolls. */
+.hdchat-info:not(.is-media) .hdchat-info-bar {
+  position: relative; z-index: 1;
+  background: linear-gradient(180deg, #e3f1ea, #e9f4ee);
+  box-shadow: 0 1px 0 transparent; transition: box-shadow 0.15s;
+}
+.hdchat-info.is-scrolled:not(.is-media) .hdchat-info-bar { box-shadow: 0 1px 0 var(--hd-line), 0 6px 14px -10px rgba(15, 23, 42, 0.25); }
 .hdchat-info-bar h2 { font-size: 15px; font-weight: 500; color: var(--hd-text-2); }
 .hdchat .hdchat-info-bar .hdchat-soft { background: rgba(255, 255, 255, 0.75); }
 .hdchat .hdchat-info-bar .hdchat-soft:hover { background: #fff; }
 .hdchat-info-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 22px; }
-.hdchat-info-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 4px 0 16px; }
+.hdchat-info-hero { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 4px 0 16px; }
+.hdchat-info-hero::after {
+  content: ""; position: absolute; z-index: -1; top: 0; left: -20px; right: -20px; height: 42px;
+  background: linear-gradient(180deg, #e9f4ee, #eef6f2);
+}
 .hdchat-info-avatar { padding: 4px; border-radius: 50%; background: #fff; line-height: 0; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.1); }
 .hdchat-info-hero h3 {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
@@ -609,16 +625,6 @@
 .hdchat-info-hero h3 > span { overflow-wrap: anywhere; }
 .hdchat-info-hero p { font-size: 13px; color: var(--hd-text-3); }
 .hdchat-info-hero p.is-online { color: var(--hd-green-ink); }
-.hdchat-info-hero p.is-online::before {
-  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--hd-green); margin-right: 6px; vertical-align: 1px;
-}
-.hdchat-info-hero p.is-away::before,
-.hdchat-info-hero p.is-busy::before {
-  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--hd-amber); margin-right: 6px; vertical-align: 1px;
-}
-.hdchat-info-hero p.is-busy::before { background: var(--hd-red); }
 .hdchat-info-hero .hdchat-info-role { color: var(--hd-text-2); }
 .hdchat-info-edit { display: flex; gap: 6px; width: 100%; margin-top: 12px; }
 .hdchat-info-edit .ant-input { border-radius: 12px; }
@@ -645,7 +651,7 @@
 
 .hdchat-info-card { background: #f6f8f7; border-radius: 18px; padding: 4px 14px; margin-bottom: 14px; }
 /* contact details: a compact two-column grid of small tiles (email across the full width) */
-.hdchat-info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.hdchat-info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
 .hdchat-info-grid .hdchat-info-detail {
   display: flex; flex-direction: column; gap: 3px; min-width: 0;
   padding: 10px 12px; border: 0; border-radius: 14px; background: #f5f8f6;
@@ -668,6 +674,14 @@ a.hdchat-info-detail-value:hover { text-decoration: underline; }
 .hdchat-info-detail-text strong { font-size: 13.5px; font-weight: 500; color: var(--hd-text); overflow-wrap: anywhere; }
 .hdchat-info-title { display: flex; justify-content: space-between; align-items: center; padding: 10px 0 4px; font-weight: 500; font-size: 13px; color: var(--hd-text-2); }
 .hdchat-info-card .hdchat-member { padding: 8px 2px; }
+/* "Mute notifications": a bell, two lines, a switch (a menu of how long when turning it on) */
+.hdchat-mute-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.hdchat-mute-icon { display: inline-flex; color: var(--hd-text-2); flex-shrink: 0; }
+.hdchat-mute-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.hdchat-mute-text strong { font-size: 13.5px; font-weight: 500; color: var(--hd-ink); }
+.hdchat-mute-text span { font-size: 12.5px; color: var(--hd-text-3); }
+.hdchat-mute-card .ant-switch.ant-switch-checked,
+.hdchat-mute-card .ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled) { background: var(--hd-ink); }
 
 /* ── a chat's media, files and links (WhatsApp's "Media, links and docs"): a card in the details with the
       newest photos, and a page with three tabs in the same card ── */

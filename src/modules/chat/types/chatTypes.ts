@@ -194,6 +194,8 @@ export interface IConversation {
   created_at: string;
   archived: boolean;
   marked_unread: boolean;
+  /** no notifications from this chat until then ("always" = the year 2099); null when not muted */
+  muted_until?: string | null;
   unread_count: number;
   last_read_message_id: number;
   last_message: IChatMessage | null;
@@ -230,6 +232,23 @@ export interface IMessagesPage {
   has_more: boolean;
 }
 
+/** One result of the search across all chats: the message and the chat it is in. */
+export interface IChatSearchHit {
+  message: IChatMessage;
+  conversation: {
+    id: number;
+    type: "direct" | "group";
+    title: string;
+    photo?: string | null;
+    other_user: { id: number; name: string; photo?: string | null } | null;
+  };
+}
+
+export interface IChatSearchPage {
+  results: IChatSearchHit[];
+  has_more: boolean;
+}
+
 /** A chat's photos and videos, other files, or texts with a web address (newest first). */
 export type MediaKind = "media" | "files" | "links";
 export interface IMediaPage {
@@ -243,6 +262,8 @@ export interface IMediaPage {
 export interface IUnreadCount {
   unread_messages: number;
   unread_conversations: number;
+  /** the chats I muted (they add nothing to the counts and play no ping) */
+  muted_ids?: number[];
 }
 
 export interface IReceipt {

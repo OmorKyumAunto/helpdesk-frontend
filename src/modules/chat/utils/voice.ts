@@ -4,8 +4,9 @@ import { store } from "../../../app/store/store";
 import { IChatMessage, IVoiceMeta } from "../types/chatTypes";
 
 /**
- * Recording voice messages (the mic button in the composer). Off for now: the server's storage isn't
- * ready for the recordings yet. Voice messages already sent still play. Set to true to turn it on
+ * Recording voice messages (the mic button in the composer). Off for now: recordings would need more
+ * storage (the server is ready: new ones go to Cloudflare R2). Voice messages already sent still play.
+ * Set to true to turn it on
  * (and in the app: voiceNotesEnabled in Helpdesk_Mobile/lib/chat/voice_recorder.dart).
  */
 export const VOICE_NOTES_ENABLED = false;

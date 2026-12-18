@@ -16,6 +16,7 @@ import {
 } from "../store/chatSlice";
 import { IChatMessage, IPin, IReaction, IReceipt } from "../types/chatTypes";
 import { playMessagePing } from "../utils/chatSound";
+import { isChatMuted } from "../utils/mute";
 
 /* Listens to the live chat events once per tab and keeps the Redux state and the RTK Query
    caches (inbox, unread count, open conversation) up to date. */
@@ -43,7 +44,9 @@ export const useChatRealtime = (myId: number | null) => {
       if (message.kind === "call") dispatch(chatEndPoint.util.invalidateTags(["chat_calls"]));
       const mine = message.sender_id === myIdRef.current;
       const looking = store.getState().chat.activeConversationId === message.conversation_id && document.visibilityState === "visible";
-      if (!mine && (message.kind === "text" || message.kind === "voice" || message.kind === "file") && !looking) playMessagePing();
+      const isMessage = message.kind === "text" || message.kind === "voice" || message.kind === "file";
+      // (a chat I muted makes no sound)
+      if (!mine && isMessage && !looking && !isChatMuted(message.conversation_id)) playMessagePing();
     };
 
     const onReceipt = (r: IReceipt) => {

@@ -4,6 +4,7 @@ import {
   ICallHistoryItem,
   IChatMessage,
   IChatPerson,
+  IChatSearchPage,
   IConversation,
   IConversationDetails,
   IMediaPage,
@@ -244,6 +245,12 @@ export const chatEndPoint = api.injectEndpoints({
       keepUnusedDataFor: 0,
     }),
 
+    // messages in all my chats containing q (newest first), each with its chat
+    searchAllChats: build.query<HTTPResponse<IChatSearchPage>, { q: string; beforeId?: number }>({
+      query: ({ q, beforeId }) => ({ url: "/chat/search", params: { q, limit: 20, ...(beforeId ? { before_id: beforeId } : {}) } }),
+      keepUnusedDataFor: 0,
+    }),
+
     // a chat's media, files or links (newest first; ?before_id= for more, counts on the first page)
     getChatMedia: build.query<HTTPResponse<IMediaPage>, { conversationId: number; type: MediaKind; beforeId?: number; limit?: number }>({
       query: ({ conversationId, type, beforeId, limit }) => ({
@@ -349,6 +356,12 @@ export const chatEndPoint = api.injectEndpoints({
       invalidatesTags: inboxTags,
     }),
 
+    // mute a chat's notifications: for "8h", "1w" or "always"; "off" turns them back on
+    muteChat: build.mutation<HTTPResponse<{ conversation_id: number; muted_until: string | null }>, { id: number; for: "8h" | "1w" | "always" | "off" }>({
+      query: ({ id, for: forHow }) => ({ url: `/chat/conversations/${id}/mute`, method: "POST", body: { for: forHow } }),
+      invalidatesTags: (_r, _e, a) => [...inboxTags, ...convTag(a.id)],
+    }),
+
     archiveChat: build.mutation<HTTPResponse<unknown>, { id: number; archived: boolean }>({
       query: ({ id, archived }) => ({ url: `/chat/conversations/${id}/${archived ? "archive" : "unarchive"}`, method: "POST" }),
       invalidatesTags: inboxTags,
@@ -374,6 +387,7 @@ export const {
   useLazyGetChatContactsQuery,
   useLazyGetChatMessagesQuery,
   useLazySearchChatMessagesQuery,
+  useLazySearchAllChatsQuery,
   useGetChatMediaQuery,
   useLazyGetChatMediaQuery,
   useGetChatReceiptsQuery,
@@ -393,6 +407,7 @@ export const {
   useLeaveChatGroupMutation,
   useMarkChatReadMutation,
   useMarkChatUnreadMutation,
+  useMuteChatMutation,
   useArchiveChatMutation,
   useDeleteChatForMeMutation,
   useDeleteChatMessageMutation,

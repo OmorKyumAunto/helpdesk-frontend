@@ -1,11 +1,14 @@
-/* Call sounds. Original sounds, written or made for this app:
-   - incoming call: a bubbly marimba ring every 3 s (sound file made with ElevenLabs, the same as the phone app),
-   - calling (outgoing): a soft chime every 3 s while it rings on the other side (sound file, the same as the phone app),
+/* Call sounds. Original sounds, written or made for this app (the user's picks, 2026-12-18):
+   - incoming call: "three rising glassy bells" (softer), every 3 s (sound file made with ElevenLabs; the phone
+     app rings with the phone's own ringtone instead, like WhatsApp),
+   - calling (outgoing), like Messenger: a soft chime every 3 s while it connects ("Calling…"), then once their
+     phone or browser rings ("Ringing…") a soft two-note pluck every 3 s (the same files as the phone app),
    - someone joins / leaves a group call, call ended: soft two-note chimes made with the Web Audio API.
    A little room echo makes the made-in-code chimes warm instead of beepy. Browsers only allow sound after the
    user has clicked something on the page; if they block it, the call still shows on screen. */
 import ringUrl from "./sounds/dbl_ring.wav";
 import callingUrl from "./sounds/dbl_calling.wav";
+import ringbackUrl from "./sounds/dbl_ringback.wav";
 
 type Timbre = "mallet" | "bell";
 type Note = { f: number; at: number; len?: number; vol?: number; timbre?: Timbre };
@@ -30,10 +33,10 @@ const PARTIALS: Record<Timbre, Array<[number, number, number]>> = {
   ],
 };
 
-/* The ring (1.6 s) and the chime (2 s) repeat every 3 s: the pace the user picked them at, and the
-   phone app's pace (its locked-screen ring file is one ring + pause, 3 s long). */
+/* Each repeats every 3 s: the pace the user picked them at, and the phone app's. */
 const RING = { url: ringUrl, vol: 0.9, everyMs: 3000 };
 const CALLING = { url: callingUrl, vol: 1, everyMs: 3000 };
+const RINGBACK = { url: ringbackUrl, vol: 1, everyMs: 3000 };
 
 const END: Note[] = [
   { f: E5, at: 0, len: 0.5, vol: 0.16 },
@@ -134,10 +137,11 @@ const decode = async (ac: BaseAudioContext, url: string) => {
   return ac.decodeAudioData(bytes.slice(0)).catch(() => null);
 };
 
-/** Fetches the ring and the calling chime ahead of time, so the first ring isn't late. */
+/** Fetches the sound files ahead of time, so the first ring isn't late. */
 export const preloadCallSounds = () => {
   bytesOf(RING.url);
   bytesOf(CALLING.url);
+  bytesOf(RINGBACK.url);
 };
 
 /* ── Live playback ── */
@@ -194,7 +198,7 @@ const playFile = (file: { url: string; vol: number }) => {
 };
 
 const repeat = (file: { url: string; vol: number; everyMs: number }) => {
-  // "Calling…" turning into "Ringing…" is the same chime: keep it going instead of cutting it off
+  // asked again for the sound already repeating: keep it going instead of starting it over
   if (loop !== null && looping === file.url) return;
   stopTones();
   looping = file.url;
@@ -226,10 +230,10 @@ export const stopTones = () => {
 /** Incoming call. */
 export const playRingtone = () => repeat(RING);
 
-/** Outgoing call, while it rings on the other side. */
-export const playRingback = () => repeat(CALLING);
+/** Outgoing call, once it rings on the other side ("Ringing…"): the soft pluck. */
+export const playRingback = () => repeat(RINGBACK);
 
-/** "Calling…": until their phone or browser actually rings (then playRingback). The same soft chime. */
+/** "Calling…": while it connects, until their phone or browser actually rings (then playRingback). */
 export const playCalling = () => repeat(CALLING);
 
 /** Someone joined a group call. */
@@ -249,10 +253,11 @@ export const renderTonePreview = async (sampleRate = 48000) => {
   const seconds = 19;
   const ac = new OfflineAudioContext(2, sampleRate * seconds, sampleRate);
   const output = buildOutput(ac);
-  const [ring, calling] = await Promise.all([decode(ac, RING.url), decode(ac, CALLING.url)]);
+  const [ring, calling, ringback] = await Promise.all([decode(ac, RING.url), decode(ac, CALLING.url), decode(ac, RINGBACK.url)]);
   const schedule = (notes: Note[], at: number) => notes.forEach((note) => playNote(ac, output, note, at));
-  if (ring) [0.2, 3.2, 6.2].forEach((at) => playBuffer(ac, ring, RING.vol, at));
-  if (calling) [9.4, 12.4].forEach((at) => playBuffer(ac, calling, CALLING.vol, at));
+  if (ring) [0.2, 3.2].forEach((at) => playBuffer(ac, ring, RING.vol, at));
+  if (calling) [6.4].forEach((at) => playBuffer(ac, calling, CALLING.vol, at));
+  if (ringback) [9.4, 12.4].forEach((at) => playBuffer(ac, ringback, RINGBACK.vol, at));
   schedule(JOIN, 15.6);
   schedule(LEAVE, 16.4);
   schedule(END, 17.2);
