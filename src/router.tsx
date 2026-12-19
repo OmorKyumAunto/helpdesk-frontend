@@ -9,7 +9,7 @@ import ProfileSection from "./components/navBar/ProfileSection";
 import NotFound from "./components/notFound/NotFound";
 import UnauthorizePage from "./components/notFound/UnauthorizePage";
 import About from "./modules/about/page/About";
-import Reports from "./modules/reports/page/reports";
+import ReportsHub from "./modules/reports/page/ReportsHub";
 import AdminPanel from "./modules/admin/pages/AdminPanel";
 import AssetsList from "./modules/assets/pages/AssetsList";
 import DistributedAsset from "./modules/assets/pages/DistributedAsset";
@@ -85,7 +85,7 @@ export const routers = createBrowserRouter([
       { path: "/ctc/list",              element: <CTCList /> },
       { path: "/forms",                 element: <Forms /> },
       { path: "/about",                 element: <About /> },
-      { path: "/reports",               element: <Reports /> },
+      { path: "/reports",               element: <ReportsHub /> },
       { path: "/combine-report",        element: <CombineReportModal /> },
       { path: "/announcements",         element: <Announcements /> },
       { path: "/announcements/create",  element: <CreateAnnouncement /> },
