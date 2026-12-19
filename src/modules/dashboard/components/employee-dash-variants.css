@@ -63,32 +63,33 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   border: 0;
   font-size: 11.5px;
   font-weight: 600;
   color: #1d4ed8;
-  background: #eff6ff;
+  background: #fff;
   cursor: pointer;
 }
 .edv-add:hover { background: #dbeafe; }
 .edv-add--light { color: #0b4f7a; background: rgba(255, 255, 255, 0.9); }
 .edv-add--light:hover { background: #fff; }
 .edv-add--done { cursor: default; color: #047857; background: #ecfdf5; }
+.edv-add--done:hover { background: #ecfdf5; }
 .edv-add:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
-/* soft sky tint */
+/* soft sky tint; the facts are plain text under a hairline (no boxes) */
 .edv-pA { color: var(--d-text); background: linear-gradient(160deg, #f0f9ff, #e8f1fe); border: 1px solid #dbeafe; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04); }
-.edv-p__inner { position: relative; padding: 18px 20px 20px; }
+.edv-p__inner { position: relative; height: 100%; display: flex; flex-direction: column; padding: 18px 22px 22px; }
 .edv-p__top { display: flex; align-items: center; justify-content: space-between; }
-.edv-p__label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: #0b6ba8; }
+.edv-p__label { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; color: #0b6ba8; }
 .edv-soft-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
+  height: 29px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: 9px;
   border: 1px solid #cfe3fb;
   background: #fff;
   color: #1d4ed8;
@@ -98,29 +99,59 @@
 }
 .edv-soft-btn:hover { background: #eff6ff; }
 .edv-soft-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
-.edv-pA__who { margin-top: 14px; display: flex; align-items: center; gap: 16px; }
+.edv-pA__who { margin-top: 16px; display: flex; align-items: center; gap: 18px; }
 .edv-pA .edv-ring { border-radius: 50%; background: #fff; }
-.edv-pA__name { font-size: 18px; font-weight: 800; line-height: 1.25; }
-.edv-pA__role { font-size: 13px; color: var(--d-text-2); margin-bottom: 6px; }
-.edv-pA__id { display: inline-block; padding: 1px 9px; border-radius: 999px; background: #fff; border: 1px solid #dbeafe; font-size: 11.5px; font-weight: 600; color: #475569; }
-.edv-pA__contact { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--d-text-2); }
+.edv-pA__name { font-size: 17px; font-weight: 800; line-height: 1.25; }
+.edv-pA__role { margin-top: 3px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; font-size: 13px; color: var(--d-text-2); }
+.edv-pA__id { display: inline-block; padding: 0 8px; border-radius: 999px; background: #fff; border: 1px solid #dbeafe; font-size: 11.5px; font-weight: 600; line-height: 20px; color: #475569; }
+.edv-pA__contact { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 3px 16px; font-size: 12.5px; color: var(--d-text-2); }
 .edv-pA__contact span { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
-.edv-pA__contact svg { color: #0b6ba8; }
-.edv-pA__progress { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--d-text-2); }
+.edv-pA__contact svg { flex-shrink: 0; color: #0b6ba8; }
+.edv-pA__progress { margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--d-text-2); }
 .edv-pA__progress b { color: #1d4ed8; }
-.edv-pA__grid { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.edv-pA__cell { min-width: 0; padding: 9px 12px; border-radius: 12px; border: 1px solid #e3edfb; background: #fff; }
+/* three facts a row while they fit (never more), fewer on a narrow card; the card's spare height goes between the rows */
+.edv-pA__grid {
+  flex: 1 1 auto;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #d3e4fa;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(max(136px, (100% - 36px) / 3), 1fr));
+  align-content: space-between;
+  gap: 14px 18px;
+}
+.edv-pA__cell { min-width: 0; }
 .edv-pA__cell.is-wide { grid-column: 1 / -1; }
-.edv-pA__k { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--d-text-3); }
-.edv-pA__k svg { width: 13px; height: 13px; color: #0b6ba8; }
-.edv-pA__v { display: block; margin-top: 2px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.edv-pA__k { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #7186a3; }
+.edv-pA__k svg { flex-shrink: 0; width: 13px; height: 13px; color: #0b6ba8; }
+.edv-pA__v { display: block; margin-top: 3px; font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.edv-pA__v.is-empty { font-weight: 500; color: #8b9bb3; }
+
+/* ============================== the employee dashboard's smaller greeting ==============================
+   Other roles keep the card's own size; inside the employee dashboard (.edx) it is a little shorter. */
+.edx .edv-g { margin-top: 0; min-height: 108px; border-radius: 20px; box-shadow: 0 20px 36px -26px #1e1b4b; }
+.edx .edv-g__body { gap: 12px 28px; padding: 18px 26px 18px 24px; }
+.edx .edv-g__date { font-size: 12.5px; }
+.edx .edv-g__title { margin-top: 4px; font-size: 25px; }
+.edx .edv-g__sub { margin-top: 3px; font-size: 13.5px; }
+.edx .edv-side { margin: -16px 0; gap: 5px; }
+.edx .edv-sky { width: 124px; height: 99px; }
+.edx .edv-wx { gap: 2px; }
+.edx .edv-wx__t { font-size: 36px; }
+.edx .edv-wx__u { margin-top: 4px; font-size: 14px; }
+.edx .edv-wx__d { font-size: 13.5px; }
+.edx .edv-wx__c { font-size: 12px; }
 
 @media (max-width: 640px) {
   .edv-side { margin: -6px 0 -10px -8px; }
   .edv-sky { width: 104px; height: 83px; }
   .edv-wx__t { font-size: 34px; }
   .edv-g__title { font-size: 23px; }
-  .edv-pA__grid { grid-template-columns: 1fr; }
+  .edx .edv-side { margin: -4px 0 -8px -6px; }
+  .edx .edv-sky { width: 92px; height: 74px; }
+  .edx .edv-wx__t { font-size: 30px; }
+  .edx .edv-g__title { font-size: 22px; }
+  .edv-pA__grid { grid-template-columns: 1fr 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {

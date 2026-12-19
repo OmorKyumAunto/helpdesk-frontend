@@ -256,7 +256,7 @@ const Missing = ({ p, light = false }: { p: TProfile; light?: boolean }) =>
     <span className={`edv-add edv-add--done${light ? " edv-add--light" : ""}`}>All set</span>
   );
 
-/** Soft sky tint: a pale blue card with dark text, details in white rows. */
+/** Soft sky tint: a pale blue card with dark text; the facts are plain text under a hairline, three a row. */
 export const ProfileCard = (p: TProfile) => (
   <div className="edv-p edv-pA">
     <div className="edv-p__inner">
@@ -269,22 +269,24 @@ export const ProfileCard = (p: TProfile) => (
         </button>
       </div>
       <div className="edv-pA__who">
-        <RingPhoto size={96} percent={p.percent} ready={p.ready} track="#dbeafe" id="edvRingA">
-          {p.renderPhoto(74)}
+        <RingPhoto size={90} percent={p.percent} ready={p.ready} track="#dbeafe" id="edvRingA">
+          {p.renderPhoto(68)}
         </RingPhoto>
         <div style={{ minWidth: 0 }}>
           <div className="edv-pA__name">{p.name || "—"}</div>
-          <div className="edv-pA__role">{p.designation || "—"}</div>
-          <span className="edv-pA__id">ID {p.employeeId || "—"}</span>
+          <div className="edv-pA__role">
+            {p.designation || "—"}
+            <span className="edv-pA__id">ID {p.employeeId || "—"}</span>
+          </div>
+          <div className="edv-pA__contact">
+            <span>
+              <Phone size={13} /> {p.phone || "No phone"}
+            </span>
+            <span>
+              <Mail size={13} /> {p.email || "No e-mail"}
+            </span>
+          </div>
         </div>
-      </div>
-      <div className="edv-pA__contact">
-        <span>
-          <Phone size={13} /> {p.phone || "No phone"}
-        </span>
-        <span>
-          <Mail size={13} /> {p.email || "No e-mail"}
-        </span>
       </div>
       <div className="edv-pA__progress">
         <span>
@@ -298,7 +300,7 @@ export const ProfileCard = (p: TProfile) => (
             <span className="edv-pA__k">
               {d.icon} {d.k}
             </span>
-            <span className="edv-pA__v">{d.v || "Not added"}</span>
+            <span className={`edv-pA__v${d.v ? "" : " is-empty"}`}>{d.v || "Not added"}</span>
           </div>
         ))}
       </div>

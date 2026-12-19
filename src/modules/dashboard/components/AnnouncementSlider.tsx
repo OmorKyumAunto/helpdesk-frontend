@@ -21,9 +21,11 @@ const stripHtml = (html: string) => {
 const AnnouncementCardWeb = ({
   announcement,
   onClick,
+  compact = false,
 }: {
   announcement: any;
   onClick: () => void;
+  compact?: boolean;
 }) => {
   const getPriorityConfig = () => {
     switch (announcement.priority?.toLowerCase()) {
@@ -72,7 +74,7 @@ const AnnouncementCardWeb = ({
         borderRadius: 12,
         border: `1.5px solid ${config.border}`,
         background: config.gradient,
-        marginBottom: 12,
+        marginBottom: compact ? 10 : 12,
         boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
         transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
         cursor: "pointer",
@@ -85,15 +87,15 @@ const AnnouncementCardWeb = ({
         e.currentTarget.style.transform = "translateY(0)";
         e.currentTarget.style.boxShadow = "0 2px 8px rgba(0,0,0,0.06)";
       }}
-      bodyStyle={{ padding: 16 }}
+      bodyStyle={{ padding: compact ? "12px 14px" : 16 }}
       className="announcement-card"
     >
-      <div style={{ display: "flex", gap: 12 }}>
+      <div style={{ display: "flex", gap: compact ? 10 : 12 }}>
         <div
           style={{
-            width: 44,
-            height: 44,
-            borderRadius: 12,
+            width: compact ? 38 : 44,
+            height: compact ? 38 : 44,
+            borderRadius: compact ? 10 : 12,
             background: "rgba(24, 144, 255, 0.1)",
             display: "flex",
             justifyContent: "center",
@@ -101,7 +103,7 @@ const AnnouncementCardWeb = ({
             flexShrink: 0,
           }}
         >
-          <NotificationOutlined style={{ fontSize: 22, color: "#1890ff" }} />
+          <NotificationOutlined style={{ fontSize: compact ? 19 : 22, color: "#1890ff" }} />
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -110,10 +112,10 @@ const AnnouncementCardWeb = ({
               display: "flex",
               alignItems: "center",
               gap: 8,
-              marginBottom: 6,
+              marginBottom: compact ? 4 : 6,
             }}
           >
-            <Title level={5} style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
+            <Title level={5} style={{ margin: 0, fontSize: compact ? 14 : 15, fontWeight: 600, lineHeight: compact ? 1.4 : undefined }}>
               {announcement.title}
             </Title>
             {announcement.priority && (
@@ -126,7 +128,7 @@ const AnnouncementCardWeb = ({
             )}
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: compact ? 5 : 8 }}>
             {announcement.break_time && (
               <Text
                 style={{
@@ -159,10 +161,10 @@ const AnnouncementCardWeb = ({
 
           <Paragraph
             style={{
-              fontSize: 13,
+              fontSize: compact ? 12.5 : 13,
               marginBottom: 0,
               color: "#595959",
-              lineHeight: "1.6",
+              lineHeight: compact ? "1.55" : "1.6",
             }}
             ellipsis={{ rows: 2 }}
           >
@@ -174,7 +176,10 @@ const AnnouncementCardWeb = ({
   );
 };
 
-const AnnouncementsVerticalList = () => {
+/** `compact`: a short list (one height with the cards beside it, smaller cards) for the employee dashboard. */
+const AnnouncementsVerticalList = ({ compact = false }: { compact?: boolean }) => {
+  const stateHeight = compact ? 196 : 270;
+  const stateIcon = compact ? 36 : 48;
   const { data, isLoading, isError } = useGetDashboardAnnouncementsQuery({ limit: 20 });
   const [selectedAnnouncement, setSelectedAnnouncement] = useState<any>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -186,12 +191,12 @@ const AnnouncementsVerticalList = () => {
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
-          minHeight: 270,
+          minHeight: stateHeight,
           flexDirection: "column",
           gap: 12,
         }}
       >
-        <Spin size="large" />
+        <Spin size={compact ? "default" : "large"} />
         <Text type="secondary">Loading announcements...</Text>
       </div>
     );
@@ -204,12 +209,12 @@ const AnnouncementsVerticalList = () => {
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
-          minHeight: 270,
+          minHeight: stateHeight,
           flexDirection: "column",
           gap: 12,
         }}
       >
-        <NotificationOutlined style={{ fontSize: 48, color: "#ff4d4f" }} />
+        <NotificationOutlined style={{ fontSize: stateIcon, color: "#ff4d4f" }} />
         <Text type="danger">Failed to load announcements</Text>
       </div>
     );
@@ -224,12 +229,12 @@ const AnnouncementsVerticalList = () => {
           display: "flex",
           justifyContent: "center",
           alignItems: "center",
-          minHeight: 270,
+          minHeight: stateHeight,
           flexDirection: "column",
           gap: 12,
         }}
       >
-        <NotificationOutlined style={{ fontSize: 48, color: "#d9d9d9" }} />
+        <NotificationOutlined style={{ fontSize: stateIcon, color: "#d9d9d9" }} />
         <Text type="secondary">No announcements available</Text>
       </div>
     );
@@ -259,12 +264,12 @@ const AnnouncementsVerticalList = () => {
   return (
     <div
       style={{
-        padding: "4px 8px",
+        padding: compact ? "2px 8px 2px 2px" : "4px 8px",
         // Fills the card in the dashboard grid, but never taller than the
         // viewport allows; scrolls internally past that.
-        minHeight: 240,
-        height: "100%",
-        maxHeight: "min(46vh, 420px)",
+        minHeight: compact ? 0 : 240,
+        height: compact ? 196 : "100%",
+        maxHeight: compact ? 196 : "min(46vh, 420px)",
         overflowY: "auto",
       }}
       className="announcements-scroll"
@@ -389,6 +394,7 @@ const AnnouncementsVerticalList = () => {
         <AnnouncementCardWeb
           key={announcement.id}
           announcement={announcement}
+          compact={compact}
           onClick={() => openModal(announcement)}
         />
       ))}

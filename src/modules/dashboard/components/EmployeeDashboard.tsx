@@ -73,10 +73,11 @@ import "./employee-dash.css";
 
 dayjs.extend(relativeTime);
 
-/* The employee (role 3) dashboard, in the mobile Home's "deep tones" bento look (home_bento.dart),
-   under a light greeting (no banner card): three deep gradient tiles with drawn art (My Tickets in emerald, My Devices in burnt amber, the IT
-   contact in indigo), then recent tickets as ticket stubs, the profile
-   with a completeness ring, and the people around me. Motion: a slow drifting glow inside the tiles,
+/* The employee (role 3) dashboard, in the mobile Home's "deep tones" bento look (home_bento.dart), sized to
+   sit between the first version (too big) and a one-screen one (too cramped): a greeting band, three deep gradient tiles with drawn art (My Tickets
+   in emerald, My Devices in burnt amber, the IT contact in indigo), then recent tickets as two-line ticket
+   stubs beside the profile with its completeness ring, and three small cards (announcements, the people
+   around me, blood groups). Motion: a slow drifting glow inside the tiles,
    one shine sweep on load, floating art and count-up numbers; all of it stops under reduced motion.
    Every piece lives at module scope so cards don't remount (and replay their entrance) as queries land. */
 
@@ -327,7 +328,7 @@ const TicketOutcome = ({ t, f, size = 22 }: { t: TTicket; f: ReturnType<typeof t
       </span>
       {f.onTime && (
         <span className="edx-tl__ok">
-          <Timer size={12} />
+          <Timer size={11} />
           On time
         </span>
       )}
@@ -442,7 +443,7 @@ const RecentTickets = ({
           />
         ) : shown.length === 0 ? (
           <div className="edx-tl__none" key={`none-${filter}`}>
-            <CircleCheck size={18} />
+            <CircleCheck size={16} />
             {filter === "open" ? "No open tickets. Everything is running smoothly." : "No solved tickets yet."}
           </div>
         ) : (
@@ -459,12 +460,14 @@ const RecentTickets = ({
                     aria-label={`Ticket ${t.ticket_id}: ${t.subject || "No subject"}, ${f.s.label}`}
                   >
                     <span className="edx-stub__left" title={f.raised.isValid() ? f.raised.format("D MMM YYYY, h:mm A") : undefined}>
-                      <span className="edx-stub__day">{f.raised.isValid() ? f.raised.format("D") : "—"}</span>
-                      <span className="edx-stub__mon">
-                        {f.raised.isValid() ? f.raised.format(f.raised.year() === dayjs().year() ? "MMM" : "MMM YY") : ""}
-                      </span>
                       <span className="edx-stub__icon" aria-hidden="true">
                         {STATUS_ICON[f.s.cls] || STATUS_ICON.open}
+                      </span>
+                      <span className="edx-stub__date">
+                        <span className="edx-stub__day">{f.raised.isValid() ? f.raised.format("D") : "—"}</span>
+                        <span className="edx-stub__mon">
+                          {f.raised.isValid() ? f.raised.format(f.raised.year() === dayjs().year() ? "MMM" : "MMM YY") : ""}
+                        </span>
                       </span>
                     </span>
                     <span className="edx-stub__cut" aria-hidden="true" />
@@ -476,15 +479,17 @@ const RecentTickets = ({
                           {f.s.label}
                         </span>
                       </span>
-                      <span className="edx-tl__meta">
-                        <span className="edx-tl__id">#{t.ticket_id}</span>
-                        {t.category_name && <span>{t.category_name}</span>}
-                        {t.asset_name && <span>{t.asset_name}</span>}
-                        {f.raised.isValid() && <span>{f.raised.fromNow()}</span>}
-                      </span>
-                      <span className="edx-tl__foot">
-                        <TicketOutcome t={t} f={f} />
-                        <ChevronRight className="edx-tl__chev" size={16} aria-hidden="true" />
+                      <span className="edx-tl__row2">
+                        <span className="edx-tl__meta">
+                          <span className="edx-tl__id">#{t.ticket_id}</span>
+                          {t.category_name && <span>{t.category_name}</span>}
+                          {t.asset_name && <span>{t.asset_name}</span>}
+                          {f.raised.isValid() && <span>{f.raised.fromNow()}</span>}
+                        </span>
+                        <span className="edx-tl__foot">
+                          <TicketOutcome t={t} f={f} size={20} />
+                          <ChevronRight className="edx-tl__chev" size={16} aria-hidden="true" />
+                        </span>
                       </span>
                     </span>
                   </button>
@@ -577,8 +582,6 @@ const EmployeeDashboard = () => {
   ];
   const percent = Math.round((checks.filter((c) => c.done).length / checks.length) * 100);
 
-  const latest = tickets[0];
-  const latestStatus = latest ? TICKET_STATUS[latest.ticket_status] : undefined;
   const firstName = (me.name || "").trim().split(/\s+/)[0];
   const birthdays = highlights?.birthdays || [];
   const joiners = highlights?.new_joiners || [];
@@ -628,7 +631,7 @@ const EmployeeDashboard = () => {
 
   const personRow = (p: IHighlightPerson, chip: React.ReactNode, actionLabel: string) => (
     <div className="edx-row" key={`${actionLabel}-${p.id}`}>
-      <Avatar person={p} />
+      <Avatar person={p} size={36} />
       <div className="edx-row__body">
         <div className="edx-row__title">{p.name}</div>
         <div className="edx-row__sub">{[p.designation, p.department].filter(Boolean).join(" · ") || p.employee_id}</div>
@@ -636,7 +639,7 @@ const EmployeeDashboard = () => {
       {chip}
       <Tooltip getPopupContainer={toBody} title={`${actionLabel} ${p.name.split(" ")[0]}`}>
         <button type="button" className="edx-round" aria-label={`${actionLabel} ${p.name}`} onClick={() => message(p.id)}>
-          <MessageCircle size={15} />
+          <MessageCircle size={14} />
         </button>
       </Tooltip>
     </div>
@@ -648,7 +651,7 @@ const EmployeeDashboard = () => {
       {highlights?.my_birthday_today && (
         <div className="edx-bday dfade">
           <span className="edx-bday__icon">
-            <Cake size={18} />
+            <Cake size={16} />
           </span>
           <span>
             Happy birthday{firstName ? `, ${firstName}` : ""}! Wishing you a wonderful year from everyone at DBL Group.
@@ -657,7 +660,7 @@ const EmployeeDashboard = () => {
       )}
 
       {/* ======================= bento: tickets · devices · IT contact ======================= */}
-      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+      <Row gutter={[18, 18]} style={{ marginTop: 18 }}>
         <Col xs={24} lg={10}>
           <Tile tone="emerald" delay={120} className="edx-tile--tickets">
             <div className="edx-tile__label">
@@ -671,29 +674,23 @@ const EmployeeDashboard = () => {
               <Count value={openCount} delay={420} />
               <span className="edx-tile__unit">open</span>
             </div>
-            <div className="edx-tile__line">
-              <Count value={solvedCount} delay={480} /> solved · <Count value={totalCount} delay={520} /> in total
-            </div>
-            {latest && (
-              <button type="button" className="edx-glass-row" onClick={openTickets}>
-                <span className={`edx-dot edx-dot--${latestStatus?.cls || "open"}`} />
-                <span className="edx-glass-row__text">
-                  Latest: <b>{latest.subject || "No subject"}</b>
-                </span>
-                <span className="edx-glass-row__tag">{latestStatus?.label || latest.ticket_status}</span>
-              </button>
+            {!countData || totalCount > 0 ? (
+              <div className="edx-tile__line">
+                <Count value={solvedCount} delay={480} /> solved · <Count value={totalCount} delay={520} /> in total
+              </div>
+            ) : (
+              <p className="edx-tile__hint">Computer, printer, internet or software problem? Raise a ticket and IT will pick it up.</p>
             )}
-            <p className="edx-tile__hint">Computer, printer, internet or software problem? Raise an IT support ticket.</p>
-            <div className="edx-tile__actions edx-tile__actions--tight">
+            <div className="edx-tile__actions">
               <button type="button" className="edx-cta edx-cta--emerald" onClick={() => raiseTicket()}>
-                <Plus size={17} /> Raise a ticket
+                <Plus size={16} /> Raise a ticket
               </button>
               <button type="button" className="edx-ghost" onClick={openTickets}>
                 View all <ArrowRight size={14} />
               </button>
             </div>
             <div className="edx-art edx-art--tickets">
-              <TicketArt size={168} />
+              <TicketArt size={142} />
             </div>
           </Tile>
         </Col>
@@ -709,37 +706,40 @@ const EmployeeDashboard = () => {
             <div className="edx-tile__big">
               <Count value={deviceCount} delay={460} />
               <span className="edx-tile__unit">{deviceCount === 1 ? "device" : "devices"}</span>
-            </div>
-            <div className="edx-art edx-art--devices">
-              <DevicesArt size={116} />
-            </div>
-            <div className="edx-devlist">
-              {devicesLoading ? (
-                <div className="edx-glass-row is-static">Loading…</div>
-              ) : devices.length === 0 ? (
-                <div className="edx-glass-row is-static">No devices are assigned to you yet.</div>
-              ) : (
-                devices.slice(0, 2).map((d) => (
-                  <div className="edx-glass-row is-static" key={d.id}>
-                    <span className="edx-glass-row__icon">{deviceIcon(d.category, 15)}</span>
-                    <span className="edx-glass-row__text">
-                      <b>{d.model || d.asset_name || d.category}</b>
-                      <small>{d.category}</small>
-                    </span>
-                    <Tooltip getPopupContainer={toBody} title="Report a problem with this device">
-                      <button type="button" className="edx-mini" onClick={() => reportDevice(d)}>
-                        <Wrench size={12} /> Report
-                      </button>
-                    </Tooltip>
-                  </div>
-                ))
+              {devices.length > 2 && (
+                <button type="button" className="edx-tile__more" onClick={() => navigate("/employee/distributed")}>
+                  +{devices.length - 2} more <ArrowRight size={13} />
+                </button>
               )}
             </div>
-            {devices.length > 2 && (
-              <button type="button" className="edx-ghost edx-ghost--sm" onClick={() => navigate("/employee/distributed")}>
-                +{devices.length - 2} more <ArrowRight size={13} />
-              </button>
-            )}
+            <div className="edx-art edx-art--devices">
+              <DevicesArt size={104} />
+            </div>
+            <div className="edx-devs">
+              {devicesLoading ? (
+                <div className="edx-dev is-note">Loading…</div>
+              ) : devices.length === 0 ? (
+                <div className="edx-dev is-note">No devices are assigned to you yet.</div>
+              ) : (
+                devices.slice(0, 2).map((d) => {
+                  const label = d.model || d.asset_name || d.category;
+                  return (
+                    <div className="edx-dev" key={d.id}>
+                      <span className="edx-dev__icon">{deviceIcon(d.category, 15)}</span>
+                      <span className="edx-dev__text">
+                        <b>{label}</b>
+                        {d.category && d.category !== label && <small>{d.category}</small>}
+                      </span>
+                      <Tooltip getPopupContainer={toBody} title="Report a problem with this device">
+                        <button type="button" className="edx-mini" onClick={() => reportDevice(d)}>
+                          <Wrench size={12} /> Report
+                        </button>
+                      </Tooltip>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </Tile>
         </Col>
 
@@ -751,9 +751,9 @@ const EmployeeDashboard = () => {
               </span>
               Your IT Contact
             </div>
-            <Headset className="edx-art edx-art--it" size={150} strokeWidth={1.2} aria-hidden="true" />
+            <Headset className="edx-art edx-art--it" size={136} strokeWidth={1.2} aria-hidden="true" />
             {ticketsLoading ? (
-              <div className="edx-glass-row is-static" style={{ marginTop: 18 }}>Loading…</div>
+              <p className="edx-tile__note">Loading…</p>
             ) : !itContact ? (
               <p className="edx-tile__note">
                 The IT person who helps you shows here after your first ticket is solved.
@@ -762,7 +762,7 @@ const EmployeeDashboard = () => {
               <>
                 <div className="edx-it">
                   <Avatar
-                    size={62}
+                    size={54}
                     className="edx-avatar--ring"
                     person={{
                       id: itContact.t.solved_by || undefined,
@@ -775,40 +775,14 @@ const EmployeeDashboard = () => {
                     <div className="edx-it__role">
                       {[itContact.t.ticket_solved_designation, itContact.t.ticket_solved_department].filter(Boolean).join(" · ")}
                     </div>
+                    <div className="edx-it__role">
+                      Helped you with {itContact.count} of your last {tickets.length} ticket{tickets.length === 1 ? "" : "s"}
+                    </div>
                   </div>
                 </div>
-                <div className="edx-tile__line" style={{ marginTop: 12 }}>
-                  Helped you with {itContact.count} of your last {tickets.length} ticket{tickets.length === 1 ? "" : "s"}
-                </div>
-                {itOthers.length > 0 && (
-                  <div className="edx-others">
-                    <span className="edx-others__label">Also helped you</span>
-                    <span className="edx-others__faces">
-                      {itOthers.map((o) => (
-                        <Tooltip
-                          getPopupContainer={toBody}
-                          key={o.t.solved_by}
-                          title={`${o.t.ticket_solved_employee_name}${o.t.ticket_solved_designation ? ` · ${o.t.ticket_solved_designation}` : ""} · ${o.count} ticket${o.count === 1 ? "" : "s"} · click to message`}
-                        >
-                          <button
-                            type="button"
-                            className="edx-others__face"
-                            aria-label={`Message ${o.t.ticket_solved_employee_name}`}
-                            onClick={() => message(o.t.solved_by)}
-                          >
-                            <Avatar
-                              size={30}
-                              person={{ id: o.t.solved_by || undefined, employee_id: o.t.ticket_solved_employee_id, name: o.t.ticket_solved_employee_name }}
-                            />
-                          </button>
-                        </Tooltip>
-                      ))}
-                    </span>
-                  </div>
-                )}
                 <div className="edx-tile__actions">
                   <button type="button" className="edx-cta edx-cta--indigo" onClick={() => message(itContact.t.solved_by)}>
-                    <MessageCircle size={16} /> Message
+                    <MessageCircle size={15} /> Message
                   </button>
                   {itContact.t.ticket_solved_contact_no && (
                     <Tooltip getPopupContainer={toBody} title={`Call ${itContact.t.ticket_solved_contact_no}`}>
@@ -817,16 +791,42 @@ const EmployeeDashboard = () => {
                         aria-label="Call"
                         href={`tel:+${String(itContact.t.ticket_solved_contact_no).replace(/^\+/, "")}`}
                       >
-                        <Phone size={16} />
+                        <Phone size={15} />
                       </a>
                     </Tooltip>
                   )}
                   {itContact.t.ticket_solved_email && (
                     <Tooltip getPopupContainer={toBody} title={itContact.t.ticket_solved_email}>
                       <a className="edx-glass-btn" aria-label="E-mail" href={`mailto:${itContact.t.ticket_solved_email}`}>
-                        <Mail size={16} />
+                        <Mail size={15} />
                       </a>
                     </Tooltip>
+                  )}
+                  {itOthers.length > 0 && (
+                    <div className="edx-others">
+                      <span className="edx-others__label">Also helped you</span>
+                      <span className="edx-others__faces">
+                        {itOthers.map((o) => (
+                          <Tooltip
+                            getPopupContainer={toBody}
+                            key={o.t.solved_by}
+                            title={`${o.t.ticket_solved_employee_name}${o.t.ticket_solved_designation ? ` · ${o.t.ticket_solved_designation}` : ""} · ${o.count} ticket${o.count === 1 ? "" : "s"} · click to message`}
+                          >
+                            <button
+                              type="button"
+                              className="edx-others__face"
+                              aria-label={`Message ${o.t.ticket_solved_employee_name}`}
+                              onClick={() => message(o.t.solved_by)}
+                            >
+                              <Avatar
+                                size={28}
+                                person={{ id: o.t.solved_by || undefined, employee_id: o.t.ticket_solved_employee_id, name: o.t.ticket_solved_employee_name }}
+                              />
+                            </button>
+                          </Tooltip>
+                        ))}
+                      </span>
+                    </div>
                   )}
                 </div>
               </>
@@ -836,7 +836,7 @@ const EmployeeDashboard = () => {
       </Row>
 
       {/* ======================= recent tickets · profile ======================= */}
-      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+      <Row gutter={[18, 18]} style={{ marginTop: 18 }}>
         <Col xs={24} lg={15}>
           <RecentTickets
             tickets={tickets}
@@ -854,46 +854,48 @@ const EmployeeDashboard = () => {
         </Col>
       </Row>
 
-      {/* ======================= people · announcements · blood group ======================= */}
-      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+      {/* ======================= announcements · people · blood group (one height; long lists scroll inside) ======================= */}
+      <Row gutter={[18, 18]} style={{ marginTop: 18 }}>
         <Col xs={24} md={12} lg={8}>
-          <Section title="Celebrations" icon={<PartyPopper size={15} />} tone="rose" delay={540}>
-            {highlightsLoading ? (
-              <Skeleton active avatar paragraph={{ rows: 3 }} title={false} />
-            ) : birthdays.length === 0 && joiners.length === 0 ? (
-              <Empty icon={<Cake size={20} />} text="No birthdays or new faces around you this week." />
-            ) : (
-              <>
-                {birthdays.length > 0 && (
-                  <>
-                    <div className="edx-label">Birthdays this week · {highlights?.department}</div>
-                    {birthdays.slice(0, 4).map((p) =>
-                      personRow(
-                        p,
-                        <span className={`edx-chip${p.in_days === 0 ? " edx-chip--today" : ""}`}>
-                          <Cake size={11} /> {birthdayLabel(p.in_days)}
-                        </span>,
-                        "Wish"
-                      )
-                    )}
-                  </>
-                )}
-                {joiners.length > 0 && (
-                  <>
-                    <div className="edx-label">New in {highlights?.unit_name}</div>
-                    {joiners.slice(0, 4).map((p) =>
-                      personRow(p, <span className="edx-chip">Joined {dayjs(p.joined).format("D MMM")}</span>, "Say hi to")
-                    )}
-                  </>
-                )}
-              </>
-            )}
+          <Section title="Announcements" icon={<Megaphone size={15} />} tone="violet" delay={540}>
+            <AnnouncementSlider compact />
           </Section>
         </Col>
 
         <Col xs={24} md={12} lg={8}>
-          <Section title="Announcements" icon={<Megaphone size={15} />} tone="violet" delay={600}>
-            <AnnouncementSlider />
+          <Section title="Celebrations" icon={<PartyPopper size={15} />} tone="rose" delay={600}>
+            <div className="edx-scroll">
+              {highlightsLoading ? (
+                <Skeleton active avatar paragraph={{ rows: 2 }} title={false} />
+              ) : birthdays.length === 0 && joiners.length === 0 ? (
+                <Empty icon={<Cake size={18} />} text="No birthdays or new faces around you this week." />
+              ) : (
+                <>
+                  {birthdays.length > 0 && (
+                    <>
+                      <div className="edx-label">Birthdays this week · {highlights?.department}</div>
+                      {birthdays.slice(0, 4).map((p) =>
+                        personRow(
+                          p,
+                          <span className={`edx-chip${p.in_days === 0 ? " edx-chip--today" : ""}`}>
+                            <Cake size={11} /> {birthdayLabel(p.in_days)}
+                          </span>,
+                          "Wish"
+                        )
+                      )}
+                    </>
+                  )}
+                  {joiners.length > 0 && (
+                    <>
+                      <div className="edx-label">New in {highlights?.unit_name}</div>
+                      {joiners.slice(0, 4).map((p) =>
+                        personRow(p, <span className="edx-chip">Joined {dayjs(p.joined).format("D MMM")}</span>, "Say hi to")
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </div>
           </Section>
         </Col>
 
@@ -903,7 +905,6 @@ const EmployeeDashboard = () => {
           </Section>
         </Col>
       </Row>
-
     </div>
   );
 };

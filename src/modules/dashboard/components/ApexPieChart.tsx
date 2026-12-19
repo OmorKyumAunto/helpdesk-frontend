@@ -32,6 +32,10 @@ interface BloodData {
  * hue, sorted, directly labelled. Colour does no work, so there is nothing to
  * fail. Sorting also makes "most common group" instantly readable.
  */
+/** the chart's height: the same as the two cards beside it on the employee dashboard */
+const HEIGHT = 196;
+const note = { height: HEIGHT, display: "grid", placeItems: "center", color: CHART_INK.muted, fontSize: 13 } as const;
+
 const BloodGroupChart = () => {
   const { data, isLoading, error } = useGetDashboardBloodDataQuery() as {
     data?: { data?: BloodData };
@@ -53,32 +57,22 @@ const BloodGroupChart = () => {
 
   const max = Math.max(...rows.map((r) => r.value), 1);
 
-  if (isLoading)
-    return (
-      <div style={{ padding: "40px 0", textAlign: "center", color: CHART_INK.muted }}>
-        Loading…
-      </div>
-    );
-  if (error)
-    return (
-      <div style={{ padding: "40px 0", textAlign: "center", color: CHART_INK.muted }}>
-        Could not load blood group data
-      </div>
-    );
+  if (isLoading) return <div style={note}>Loading…</div>;
+  if (error) return <div style={note}>Could not load blood group data</div>;
 
   return (
-    <ResponsiveContainer width="100%" height={270}>
+    <ResponsiveContainer width="100%" height={HEIGHT}>
       <BarChart
         data={rows}
         layout="vertical"
-        margin={{ top: 4, right: 30, bottom: 4, left: 8 }}
-        barCategoryGap={6}
+        margin={{ top: 0, right: 30, bottom: 0, left: 0 }}
+        barCategoryGap={5}
       >
         <XAxis type="number" hide domain={[0, max]} />
         <YAxis
           type="category"
           dataKey="name"
-          width={38}
+          width={36}
           axisLine={false}
           tickLine={false}
           tick={{ fill: CHART_INK.secondary, fontSize: 12, fontWeight: 600 }}
@@ -97,7 +91,7 @@ const BloodGroupChart = () => {
         <Bar
           dataKey="value"
           radius={[0, 5, 5, 0]}
-          maxBarSize={22}
+          maxBarSize={16}
           isAnimationActive={false}
         >
           {rows.map((_, i) => (
