@@ -92,6 +92,11 @@ export const ticketEndpoint = api.injectEndpoints({
       },
       providesTags: () => ["ticket"],
     }),
+    // the years that have archived tickets, newest first (the archive page's Year filter)
+    getTicketArchiveYears: build.query<HTTPResponse<number[]>, void>({
+      query: () => ({ url: `/raise-ticket/archive-years` }),
+      providesTags: () => ["ticket"],
+    }),
     getArchivedTicketSuperAdminWise: build.query<
       HTTPResponse<IAdminTicketList[]>,
       any
@@ -359,6 +364,7 @@ export const {
   useGetRaiseTicketAdminWiseQuery,
   useGetRaiseTicketSuperAdminWiseQuery,
   useGetArchivedTicketSuperAdminWiseQuery,
+  useGetTicketArchiveYearsQuery,
   useGetAdminArchivedTicketQuery,
   useGetEmployeeWiseArchivedQuery,
   useLazyGetCommentDataQuery,

@@ -7,12 +7,14 @@ import {
   Users,
   ChevronLeft,
   ChevronRight,
+  Archive,
 } from "lucide-react";
 import { useGetMeQuery } from "../../../app/api/userApi";
 import CreateTask from "./CreateTask";
 import SuperAdminTaskList from "./SuperAdminTaskList";
 import TaskDashboard from "./TaskDashboard";
 import TaskListOther from "./TaskListOther";
+import ArchivedTaskList from "./ArchivedTaskList";
 
 const Container = styled.div`
   background: #ffffff;
@@ -277,6 +279,12 @@ const TaskMain: React.FC = () => {
               <SuperAdminTaskList key={activeKey} taskStatus={taskStatus} />
             ),
           },
+          {
+            key: "3",
+            icon: <Archive />,
+            label: "Archived",
+            content: <ArchivedTaskList roleID={roleID} />,
+          },
         ]
       : []),
     ...(roleID === 2 || roleID === 4
@@ -309,6 +317,12 @@ const TaskMain: React.FC = () => {
             icon: <Users />,
             label: "Others Task",
             content: <TaskListOther />,
+          },
+          {
+            key: "9",
+            icon: <Archive />,
+            label: "Archived",
+            content: <ArchivedTaskList roleID={roleID} />,
           },
         ]
       : []),

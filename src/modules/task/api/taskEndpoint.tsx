@@ -3,6 +3,8 @@ import { HTTPResponse } from "../../../app/types/commonTypes";
 import notification from "../../../common/utils/Notification";
 import asyncWrapper from "../../../utils/asyncWrapper";
 import {
+  IArchivedTask,
+  IArchivedTaskParams,
   ISingleTask,
   ITaskItems,
   ITaskList,
@@ -85,6 +87,18 @@ export const TaskEndPoint = api.injectEndpoints({
         });
       },
       invalidatesTags: () => ["Task"],
+    }),
+    // finished tasks of past years (moved to the archive each 31 December), newest first
+    getArchivedTasks: build.query<HTTPResponse<IArchivedTask[]>, IArchivedTaskParams>({
+      query: ({ category, ...rest }) => ({
+        url: `/task/archive-list`,
+        params: { ...rest, ...(category?.length ? { category: category.join(",") } : {}) },
+      }),
+      providesTags: () => ["Task"],
+    }),
+    getTaskArchiveYears: build.query<HTTPResponse<number[]>, void>({
+      query: () => ({ url: `/task/archive-years` }),
+      providesTags: () => ["Task"],
     }),
     getTaskItems: build.query<HTTPResponse<ITaskItems[]>, ITaskParams>({
       query: (params) => {
@@ -223,6 +237,8 @@ export const {
   useUpdateTaskListMutation,
   useDeleteTaskListMutation,
   useGetTaskItemsQuery,
+  useGetArchivedTasksQuery,
+  useGetTaskArchiveYearsQuery,
   useCreateTaskMutation,
   useUpdateTaskMutation,
   useDeleteTaskMutation,

@@ -170,3 +170,21 @@ export interface IDashboardCategoryWiseData {
   task_count: number;
   percentage: number;
 }
+
+/** A finished task in the yearly archive (GET /task/archive-list): read-only. */
+export interface IArchivedTask extends ITaskItems {
+  sub_list_details: SubListDetail[];
+  user_id: number;
+  assign_from_id: number | null;
+  is_assign: number;
+  total_set_time: number | null;
+}
+export interface IArchivedTaskParams {
+  limit?: number;
+  offset?: number;
+  key?: string;
+  /** the year the tasks were created; empty = all years */
+  year?: string;
+  category?: number[];
+}
+

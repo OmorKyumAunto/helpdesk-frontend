@@ -33,7 +33,8 @@ import { useDispatch } from "react-redux";
 import ExcelDownload from "../../../common/ExcelDownload/ExcelDownload";
 import {
     useGetArchivedTicketSuperAdminWiseQuery,
-    useGetAdminArchivedTicketQuery, useGetEmployeeWiseArchivedQuery
+    useGetAdminArchivedTicketQuery, useGetEmployeeWiseArchivedQuery,
+    useGetTicketArchiveYearsQuery
 } from "../api/ticketEndpoint";
 import { IAdminTicketList } from "../types/ticketTypes";
 import { formatTimeDifference } from "../utils/timeFormat";
@@ -57,6 +58,8 @@ const ArchivedTicketList = ({
         key?: string;
         priority?: string;
         status?: string;
+        /** the year the tickets were raised; empty = all years */
+        year?: string;
         limit: number;
         offset: number;
     }>({
@@ -68,6 +71,13 @@ const ArchivedTicketList = ({
     //     ...filter,
     //   });
     const params = { ...filter };
+    const { data: yearsRes } = useGetTicketArchiveYearsQuery();
+    const archiveYears = yearsRes?.data || [];
+    // a new search, priority or year starts again from the first page
+    const changeFilter = (next: Partial<typeof filter>) => {
+        setPage(1);
+        setFilter((prev) => ({ ...prev, ...next, offset: 0 }));
+    };
     const { data: { data: profile } = {} } = useGetMeQuery();
     const roleId = profile?.role_id;
 
@@ -174,16 +184,24 @@ const ArchivedTicketList = ({
                     <Input
                         prefix={<SearchOutlined />}
                         style={{ width: "180px" }}
-                        onChange={(e) =>
-                            setFilter({ ...filter, key: e.target.value, offset: 0 })
-                        }
+                        onChange={(e) => changeFilter({ key: e.target.value })}
                         placeholder="Search ID, subject, solved by..."
+                    />
+                    <Select
+                        value={filter.year || ""}
+                        style={{ width: "130px" }}
+                        onChange={(year: string) => changeFilter({ year })}
+                        aria-label="Year"
+                        options={[
+                            { value: "", label: "All years" },
+                            ...archiveYears.map((y) => ({ value: String(y), label: String(y) })),
+                        ]}
                     />
                     <Select
                         allowClear
                         defaultValue={ticketPriorityValue}
                         style={{ width: "160px" }}
-                        onChange={(e) => setFilter({ ...filter, priority: e, offset: 0 })}
+                        onChange={(e) => changeFilter({ priority: e })}
                         placeholder="Select Priority"
                     >
                         <Option value="">All</Option>
