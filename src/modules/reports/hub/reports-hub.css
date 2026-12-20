@@ -406,6 +406,11 @@
 .rp-table tbody tr:focus-visible td { background: var(--rp-accent-soft); }
 .rp-cards { display: none; }
 .rp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 12px 20px; font-size: 13px; color: var(--rp-muted); border-top: 1px solid var(--rp-line); flex-shrink: 0; }
+/* the chat button and the assistant float over the window's bottom right corner, above this panel: the page
+   numbers stop to their left (--ai-dock-space is the assistant's width right now, 88px the chat button and its
+   margin), and the last rows can be scrolled clear of them */
+.rp-records .rp-foot { padding-right: calc(100px + var(--ai-dock-space, 0px)); transition: padding-right 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+.rp-records .rp-tablewrap::after { content: ""; display: block; height: 56px; }
 
 /* ── date menu (rendered outside .rp) ── */
 .rp-pop .ant-popover-inner { padding: 0; border-radius: 14px; overflow: hidden; }
@@ -552,6 +557,15 @@
   .rp-cards__top span { flex-shrink: 0; font-size: 12.5px; color: var(--rp-text); }
   .rp-cards__meta { display: block; margin-top: 3px; font-size: 12.5px; color: var(--rp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rp-foot { padding: 10px 16px; justify-content: center; }
+  /* a phone shows the chat button alone, and smaller (74px with its margin): the page numbers stop to its left.
+     A narrow computer window shows the assistant too, which leaves no room beside it: there the page numbers
+     sit above both. Each clamp is 0 while the assistant is hidden and its full value once it has a width. */
+  .rp-records .rp-foot {
+    padding-right: calc(86px - clamp(0px, var(--ai-dock-space, 0px) * 100, 70px));
+    padding-bottom: calc(10px + clamp(0px, var(--ai-dock-space, 0px) * 100, 96px));
+    transition: none;
+  }
+  .rp-records .rp-cards::after { content: ""; display: block; height: 40px; }
   .rp-records__head { padding: 14px 16px; flex-wrap: wrap; }
   .rp-records__title { flex: 1 1 0; }
   .rp .rp-search.ant-input-affix-wrapper { order: 5; flex: 1 1 100%; width: 100%; }
@@ -559,7 +573,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rp-card, .rp-kpi, .rp-skel, .rp-meter i, .rp-stack i, .rp-rows__track i, .rp-panel__bars i, .rp-ring__fill, .rp-load__bars i, .rp-load__ring, .rp-progress::before { animation: none; }
-  .rp-kpi, .rp-btn, .is-stale, .rp-tabs__pill, .rp-tabs__icon, .rp-tabs button, .rp-date, .rp-date__step, .rp-date__caret, .rp-cal__days button i { transition: none; }
+  .rp-records .rp-foot, .rp-kpi, .rp-btn, .is-stale, .rp-tabs__pill, .rp-tabs__icon, .rp-tabs button, .rp-date, .rp-date__step, .rp-date__caret, .rp-cal__days button i { transition: none; }
   .rp-kpi:hover, .rp-tabs button:hover .rp-tabs__icon { transform: none; }
   .rp-busy svg { animation-duration: 2.4s; }
   .rp-progress::before { width: 100%; opacity: 0.6; }
