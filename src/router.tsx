@@ -40,7 +40,6 @@ import EmpDatabase from "./modules/empDatabase/pages/EmpDatabase";
 import ComplexConfig from "./modules/complex/pages/ComplexConfig";
 import Announcements from "./modules/announcements/pages/announcements";
 import CreateAnnouncement from "./modules/announcements/components/CreateAnnouncements";
-import CombineReportModal from "./modules/reports/components/CombineReportModal";
 import ChatStandalone from "./modules/chat/pages/ChatStandalone";
 import DatabaseBackup from "./modules/settings/pages/DatabaseBackup";
 
@@ -86,7 +85,6 @@ export const routers = createBrowserRouter([
       { path: "/forms",                 element: <Forms /> },
       { path: "/about",                 element: <About /> },
       { path: "/reports",               element: <ReportsHub /> },
-      { path: "/combine-report",        element: <CombineReportModal /> },
       { path: "/announcements",         element: <Announcements /> },
       { path: "/announcements/create",  element: <CreateAnnouncement /> },
       { path: "/sop/list",              element: <ITSop /> },

@@ -275,7 +275,6 @@ export const allowedRoutesForUser = (
   if (roleId !== 3 && employee_id !== "Assetteam") keys.add("/task/list");
 
   // Sub-routes not shown as their own menu item, gated by a parent permission.
-  if (keys.has("/reports")) keys.add("/combine-report");
   if (keys.has("/announcements")) keys.add("/announcements/create");
 
   return keys;
