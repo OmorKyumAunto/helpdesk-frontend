@@ -30,9 +30,12 @@ export const lastSeenText = (iso?: string | null) => {
   if (!iso) return "Offline";
   const d = new Date(iso);
   const mins = Math.floor((Date.now() - d.getTime()) / 60000);
+  // relative for the whole last day ("5 min ago", "2 h ago", "3 h 20 min ago" under 6 h), then the day
   if (mins < 1) return "Last seen just now";
   if (mins < 60) return `Last seen ${mins} min ago`;
-  if (sameDay(d, new Date())) return `Last seen today at ${timeOf(iso)}`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 6) return `Last seen ${hours} h${mins % 60 >= 5 ? ` ${mins % 60} min` : ""} ago`;
+  if (hours < 24) return `Last seen ${hours} h ago`;
   if (sameDay(d, new Date(Date.now() - 864e5))) return `Last seen yesterday at ${timeOf(iso)}`;
   return `Last seen ${d.toLocaleDateString([], { day: "numeric", month: "short" })}`;
 };

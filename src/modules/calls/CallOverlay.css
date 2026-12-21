@@ -485,21 +485,23 @@
 
 /* group video: a grid of glass tiles */
 .gstage { width: min(900px, calc(100vw - 48px)); aspect-ratio: 16 / 11; }
-/* tiles share the space in equal rows, so they never overlap; an odd last tile spans the row */
-.gstage-grid { position: absolute; inset: 0; padding: 72px 14px 88px; display: grid; gap: 10px; grid-auto-rows: 1fr; }
-.gstage-grid.is-odd > .gstage-tile:last-child { grid-column: 1 / -1; }
+/* the tiles' area: groupLayout.ts places every tile in it (Tiled, Spotlight, Sidebar, Auto like Google Meet),
+   absolutely, so a change of layout slides the tiles instead of rebuilding them */
+.gstage-area { position: absolute; top: 72px; left: 14px; right: 14px; bottom: 88px; }
 .gstage-tile {
-  position: relative; overflow: hidden; min-height: 0;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  transition: box-shadow 0.2s, border-color 0.2s;
+  position: absolute; left: 0; top: 0; overflow: hidden; box-sizing: border-box;
+  border-radius: 14px;
+  background: #24262b;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), height 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s, border-color 0.2s;
 }
-.gstage-tile.is-speaking { border-color: rgba(74, 222, 128, 0.9); box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.9), 0 0 26px rgba(74, 222, 128, 0.3); }
+.gstage-tile.is-hidden { display: none; }
+.gstage-area.is-sidebar .gstage-tile:not(.is-main) { cursor: pointer; }
+.gstage-tile.is-speaking { border-color: #60a5fa; box-shadow: 0 0 0 2px #60a5fa; }
 .gstage-tile.is-failed { opacity: 0.6; }
 .gstage-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-/* a shared screen: the tile goes first and large, and shows the whole screen */
-.gstage-tile.is-screen { grid-column: 1 / -1; grid-row: span 3; background: #04080c; }
+/* a shared screen shows the whole screen, on black */
+.gstage-tile.is-screen { background: #000; }
 .gstage-tile.is-screen video { object-fit: contain; }
 .gstage-avatar { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .gstage-label {
@@ -965,7 +967,7 @@ body.hdcall-fills-screen .rc-files { right: 20px; bottom: 84px; }
 }
 @keyframes incall-chat-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 .vstage.has-chat .vstage-local { right: calc(min(300px, 42%) + 28px); }
-.gstage.has-chat .gstage-grid { padding-right: calc(min(300px, 42%) + 28px); }
+.gstage.has-chat .gstage-area { right: calc(min(300px, 42%) + 28px); }
 .incall-chat-head { display: flex; align-items: center; gap: 4px; padding: 10px 8px 8px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .incall-chat-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .incall-chat-title strong { font-size: 14px; font-weight: 600; }
@@ -1008,7 +1010,7 @@ body.hdcall-fills-screen .rc-files { right: 20px; bottom: 84px; }
 @media (max-width: 640px), (max-height: 600px) {
   .incall-chat { top: 70px; right: 8px; left: 8px; bottom: 96px; width: auto; }
   .vstage.has-chat .vstage-local { display: none; }
-  .gstage.has-chat .gstage-grid { padding-right: 14px; }
+  .gstage.has-chat .gstage-area { right: 14px; }
 }
 
 /* ── The host's controls (2026-12-15): who started the call can mute someone or take them out ──
@@ -1038,3 +1040,79 @@ body.hdcall-fills-screen .rc-files { right: 20px; bottom: 84px; }
 }
 .gstage-tile:hover .gstage-host, .gstage-host:focus-within { opacity: 1; }
 @media (hover: none) { .gstage-host { opacity: 1; } }
+
+/* ── Group call layouts (Google Meet style) ── */
+.gstage-tile.is-small .gstage-label { left: 6px; bottom: 6px; padding: 3px 8px; font-size: 11px; }
+.gstage-tile.is-small .gstage-hand { width: 26px; height: 26px; font-size: 14px; left: 6px; top: 6px; }
+/* pin: a round button in the middle of a tile, shown when the pointer is over it */
+.gstage-pin {
+  position: absolute; z-index: 2; left: 50%; top: 50%; translate: -50% -50%;
+  width: 46px; height: 46px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer;
+  background: rgba(32, 33, 36, 0.62); color: #fff;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  opacity: 0; transition: opacity 0.15s, background 0.15s, transform 0.15s;
+}
+.gstage-tile.is-small .gstage-pin { width: 36px; height: 36px; }
+.gstage-tile:hover .gstage-pin, .gstage-pin:focus-visible { opacity: 1; }
+.gstage-pin:hover { background: rgba(32, 33, 36, 0.85); }
+.gstage-pin:active { transform: scale(0.92); }
+.gstage-pin:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+.gstage-pin.is-on { background: rgba(37, 99, 235, 0.85); }
+@media (hover: none) { .gstage-pin { display: none; } }
+/* my own shared screen: a card instead of a mirror of my screen */
+.gstage-present {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 12px; text-align: center; color: #e2e8f0;
+  background: radial-gradient(circle at 50% 30%, rgba(37, 99, 235, 0.28), transparent 65%), #1b1d22;
+}
+.gstage-present svg { color: #93c5fd; }
+.gstage-present b { font-size: 14px; font-weight: 600; }
+.gstage-tile.is-small .gstage-present { gap: 5px; }
+.gstage-tile.is-small .gstage-present b { font-size: 11.5px; }
+.gstage-present button {
+  padding: 7px 16px; border: 0; border-radius: 999px; cursor: pointer;
+  background: #ef4444; color: #fff; font: inherit; font-size: 13px; font-weight: 600;
+}
+.gstage-present button:hover { background: #dc2626; }
+.gstage-present button:focus-visible { outline: 2px solid #fecaca; outline-offset: 2px; }
+/* "+N": the people who don't fit; a click shows everyone (Tiled) */
+.gstage-more {
+  position: absolute; left: 0; top: 0; box-sizing: border-box; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  background: #2f3237; color: #fff; font: inherit;
+  transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.32s, height 0.32s, background 0.15s;
+}
+.gstage-more:hover { background: #3a3e44; }
+.gstage-more b { font-size: 20px; font-weight: 600; }
+.gstage-more small { font-size: 11.5px; color: rgba(255, 255, 255, 0.7); }
+.gstage-more:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+/* the Change layout menu, above its button */
+.gstage-layout-wrap { position: relative; display: inline-flex; }
+.gstage-layouts {
+  position: absolute; z-index: 6; bottom: calc(100% + 14px); left: 50%; translate: -50% 0;
+  width: 300px; padding: 8px; border-radius: 16px;
+  background: rgba(28, 30, 35, 0.97); border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  animation: gstage-layouts-in 0.16s ease-out;
+}
+@keyframes gstage-layouts-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.gstage-layouts-title { display: block; padding: 6px 10px 8px; font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, 0.92); }
+.gstage-layouts button {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 9px 10px; border: 0; border-radius: 10px; cursor: pointer;
+  background: transparent; color: #fff; font: inherit; text-align: left;
+}
+.gstage-layouts button > svg { flex: none; color: rgba(255, 255, 255, 0.85); }
+.gstage-layouts button span { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.gstage-layouts button b { font-size: 13.5px; font-weight: 600; }
+.gstage-layouts button small { font-size: 11.5px; color: rgba(255, 255, 255, 0.62); }
+.gstage-layouts button:hover { background: rgba(255, 255, 255, 0.08); }
+.gstage-layouts button.is-on { background: rgba(37, 99, 235, 0.22); }
+.gstage-layouts button.is-on > svg:first-child { color: #93c5fd; }
+.gstage-layouts .gstage-layouts-check { color: #93c5fd; }
+.gstage-layouts button:focus-visible { outline: 2px solid #93c5fd; outline-offset: -2px; }
+.gstage-layouts-unpin { margin-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.08) !important; border-radius: 0 0 10px 10px !important; }
+@media (prefers-reduced-motion: reduce) {
+  .gstage-tile, .gstage-more { transition: box-shadow 0.2s, border-color 0.2s; }
+  .gstage-layouts { animation: none; }
+}

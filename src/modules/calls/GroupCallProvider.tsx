@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { message } from "antd";
 import { callNote, clearCallNote } from "./callNote";
-import { ChevronDown, Hand, Maximize2, MessageSquare, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, UserMinus, UserPlus, Video, VideoOff } from "lucide-react";
+import { Check, ChevronDown, Hand, LayoutGrid, Maximize2, MessageSquare, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, PanelRight, Phone, Pin, PinOff, Sparkles, Square, UserMinus, UserPlus, Video, VideoOff } from "lucide-react";
+import { LAYOUT_KEY, LayoutChoice, LayoutMode, placeTiles, readLayoutChoice } from "./groupLayout";
 import AddPeopleModal from "./AddPeopleModal";
 import SignalBars from "./SignalBars";
 import { Quality, useConnectionQualities } from "./callQuality";
@@ -1533,18 +1534,72 @@ const GroupVideoStage: React.FC<{
     const t = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(t);
   }, []);
-  // a soft ring on whoever is speaking
+  // a soft ring on whoever is speaking; the one who speaks for a moment becomes the main tile in Auto
+  const [speaker, setSpeaker] = useState<number | null>(null);
+  const speakerRef = useRef<{ id: number | null; since: number }>({ id: null, since: 0 });
   useEffect(() => {
     let raf = 0;
     const tick = () => {
+      let loudest: number | null = null;
+      let top = 0.12;
       rootRef.current?.querySelectorAll<HTMLElement>("[data-tile]").forEach((el) => {
-        el.classList.toggle("is-speaking", levelOf(Number(el.dataset.tile)) > 0.12);
+        const id = Number(el.dataset.tile);
+        const level = levelOf(id);
+        el.classList.toggle("is-speaking", level > 0.12);
+        if (level > top && id !== api.state.me?.id) (top = level), (loudest = id);
       });
+      const s = speakerRef.current;
+      if (loudest !== null && loudest !== s.id) {
+        if (s.since === 0) s.since = performance.now();
+        else if (performance.now() - s.since > 900) {
+          speakerRef.current = { id: loudest, since: 0 };
+          setSpeaker(loudest);
+        }
+      } else s.since = 0;
       raf = requestAnimationFrame(tick);
     };
     tick();
     return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [levelOf]);
+
+  // the layout: chosen in the call bar (remembered in this browser), the pinned tile, and the area's size
+  const [choice, setChoice] = useState<LayoutChoice>(readLayoutChoice);
+  const [pinned, setPinned] = useState<number | null>(null);
+  const [menu, setMenu] = useState(false);
+  const areaRef = useRef<HTMLDivElement | null>(null);
+  const [area, setArea] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setArea({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setArea({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+  const pick = (c: LayoutChoice) => {
+    setChoice(c);
+    setMenu(false);
+    try {
+      localStorage.setItem(LAYOUT_KEY, c);
+    } catch {
+      /* private mode */
+    }
+  };
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: PointerEvent) => !menuRef.current?.contains(e.target as Node) && setMenu(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [menu]);
+  // the newest screen share leads
+  const shareSince = useRef(new Map<number, number>());
 
   const room = state.room;
   const me = state.me;
@@ -1565,11 +1620,37 @@ const GroupVideoStage: React.FC<{
         ? `Ringing ${state.ringing} ${state.ringing === 1 ? "person" : "people"}…`
         : "Waiting for others to join…"
       : `${members.length} in call · ${fmtClock(now - (state.joinedAt || now))}`);
-  // a shared screen takes the top, everyone else shares one row (up to 4 across) beneath it
-  const anyShare = members.some((m) => sharing(m.id));
-  const cols = anyShare ? Math.min(Math.max(members.length - 1, 1), 4) : members.length <= 1 ? 1 : members.length <= 4 ? 2 : 3;
-  const odd = !anyShare && cols === 2 && members.length % 2 === 1;
   const myHand = !!members.find((m) => m.id === me?.id)?.hand;
+  for (const m of members) {
+    if (sharing(m.id)) {
+      if (!shareSince.current.has(m.id)) shareSince.current.set(m.id, Date.now());
+    } else shareSince.current.delete(m.id);
+  }
+  const othersSharing = others.filter((m) => sharing(m.id)).sort((a, b) => (shareSince.current.get(b.id) || 0) - (shareSince.current.get(a.id) || 0));
+  const pinnedHere = pinned !== null && members.some((m) => m.id === pinned) ? pinned : null;
+  // the main tile: the PC I control, the pinned one, the newest shared screen, whoever spoke last, someone else
+  const mainId =
+    controlled?.id ??
+    pinnedHere ??
+    othersSharing[0]?.id ??
+    (speaker !== null && others.some((m) => m.id === speaker) ? speaker : others[0]?.id ?? me?.id ?? null);
+  const mode: LayoutMode = controlling
+    ? "spotlight"
+    : choice === "auto"
+      ? othersSharing.length || pinnedHere !== null
+        ? "sidebar"
+        : "tiled"
+      : choice === "tiled" && pinnedHere !== null
+        ? "sidebar"
+        : choice;
+  // tile order: the main one first, then shared screens, then people, me last
+  const order = [...members]
+    .sort((a, b) => Number(b.id === mainId) - Number(a.id === mainId) || Number(sharing(b.id)) - Number(sharing(a.id)) || (a.id === me?.id ? 1 : b.id === me?.id ? -1 : 0))
+    .map((m) => m.id);
+  const place = placeTiles(mode, mainId, order, area.w, area.h, mode === "spotlight" ? 0 : 10);
+  // the shared screen in view (the main one when it is a share): Request control asks for this one
+  const viewedShare = others.find((m) => m.id === mainId && sharing(m.id)) || othersSharing[0];
+  const layoutLabel: Record<LayoutChoice, string> = { auto: "Auto", tiled: "Tiled", spotlight: "Spotlight", sidebar: "Sidebar" };
 
   return (
     <DraggableStage
@@ -1578,24 +1659,44 @@ const GroupVideoStage: React.FC<{
       className={`vstage gstage${state.expanded ? " is-full" : ""}${api.chatOpen && room ? " has-chat" : ""}`}
       ariaLabel={`Group ${room?.media === "video" ? "video " : ""}call in ${room?.group_name || "group"}`}
     >
-      <div className={`gstage-grid${odd ? " is-odd" : ""}${anyShare ? " has-screen" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+      <div ref={areaRef} className={`gstage-area is-${mode}`}>
         {members.map((m) => {
           const mine = m.id === me?.id;
           const shares = sharing(m.id);
           const stream = mine ? (shares ? screen : preview) : streams[m.id] || null;
           const camOn = mine ? state.camera || shares : !!state.remoteCams[m.id] && !!stream && stream.getVideoTracks().length > 0;
           const link = mine ? "connected" : state.links[m.id] || "connecting";
+          const rect = place.rects.get(m.id);
+          const isMain = m.id === mainId && mode !== "tiled";
+          const small = !!rect && rect.w < 260;
+          // my own shared screen: a card, not my screen inside my screen inside my screen
+          const presenting = mine && shares;
           return (
             <div
               key={m.id}
-              className={`gstage-tile is-${link}${shares && camOn ? " is-screen" : ""}${m.hand ? " has-hand" : ""}${controlled?.id === m.id ? " is-rc" : ""}`}
+              className={`gstage-tile is-${link}${shares && camOn ? " is-screen" : ""}${m.hand ? " has-hand" : ""}${controlled?.id === m.id ? " is-rc" : ""}${isMain ? " is-main" : ""}${small ? " is-small" : ""}${rect ? "" : " is-hidden"}`}
               data-tile={m.id}
+              style={rect ? { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } : undefined}
+              onClick={(e) => {
+                // a click on a small tile (sidebar, strip) makes it the main one
+                if (mode === "sidebar" && !isMain && !(e.target as HTMLElement).closest("button")) setPinned(m.id);
+              }}
             >
-              {camOn ? (
+              {presenting ? (
+                <div className="gstage-present">
+                  <MonitorUp size={small ? 18 : 26} />
+                  <b>{small ? "You're presenting" : "You're presenting to everyone"}</b>
+                  {!small && (
+                    <button type="button" onClick={api.toggleScreen}>
+                      Stop presenting
+                    </button>
+                  )}
+                </div>
+              ) : camOn ? (
                 <TileVideo stream={stream} mirror={mine && !shares} />
               ) : (
                 <div className="gstage-avatar">
-                  <ChatAvatar name={m.name} userId={m.id} size={state.expanded ? 96 : 64} />
+                  <ChatAvatar name={m.name} userId={m.id} size={small ? 44 : isMain || state.expanded ? 96 : 64} />
                 </div>
               )}
               {m.hand && (
@@ -1603,7 +1704,7 @@ const GroupVideoStage: React.FC<{
                   ✋
                 </span>
               )}
-              {api.isHost && !mine && (
+              {api.isHost && !mine && !small && (
                 <span className="gstage-host">
                   <button type="button" onClick={() => api.hostAction("mute", m.id, m.name)} aria-label={`Mute ${m.name}`} title="Mute">
                     <MicOff size={15} />
@@ -1613,11 +1714,23 @@ const GroupVideoStage: React.FC<{
                   </button>
                 </span>
               )}
+              {!controlling && members.length > 1 && (
+                <button
+                  type="button"
+                  className={`gstage-pin${pinnedHere === m.id ? " is-on" : ""}`}
+                  onClick={() => setPinned(pinnedHere === m.id ? null : m.id)}
+                  aria-label={pinnedHere === m.id ? `Unpin ${mine ? "yourself" : m.name}` : `Pin ${mine ? "yourself" : shares ? `${m.name}'s screen` : m.name}`}
+                  title={pinnedHere === m.id ? "Unpin" : "Pin to the main view"}
+                >
+                  {pinnedHere === m.id ? <PinOff size={small ? 15 : 18} /> : <Pin size={small ? 15 : 18} />}
+                </button>
+              )}
               {controlled?.id === m.id && shares && camOn && <RemoteSurface rc={rc} video="video" />}
               <span className="gstage-label">
+                {pinnedHere === m.id && <Pin size={11} />}
                 {shares && <MonitorUp size={12} />}
                 {mine ? (shares ? "Your screen" : "You") : shares ? `${m.name}'s screen` : m.name}
-                {m.id === room?.host_id && " · Host"}
+                {m.id === room?.host_id && !small && " · Host"}
                 {mine && state.muted && <MicOff size={12} />}
                 {!mine && link === "connecting" && " · connecting…"}
                 {!mine && link === "failed" && " · can't connect"}
@@ -1626,6 +1739,21 @@ const GroupVideoStage: React.FC<{
             </div>
           );
         })}
+        {place.more && (
+          <button
+            type="button"
+            className="gstage-more"
+            style={{ transform: `translate(${place.more.rect.x}px, ${place.more.rect.y}px)`, width: place.more.rect.w, height: place.more.rect.h }}
+            onClick={() => {
+              setPinned(null);
+              pick("tiled");
+            }}
+            aria-label={`${place.more.count} more people: show everyone`}
+          >
+            <b>+{place.more.count}</b>
+            <small>Show everyone</small>
+          </button>
+        )}
       </div>
       <div className="vstage-win">
         <button type="button" className="vstage-winbtn" onClick={() => api.setView("pill")} aria-label="Minimize call" title="Minimize">
@@ -1637,7 +1765,7 @@ const GroupVideoStage: React.FC<{
         <div className={`vstage-status${others.length && !state.notice ? " is-live" : ""}`}>{status}</div>
       </div>
       {api.chatOpen && room && <InCallChat conversationId={room.conversation_id} title={room.group_name || "Group"} onClose={api.toggleChat} />}
-      <ShareChip show={(state.screen || !!presenter) && !remoteChipNote(rc).text} mine={state.screen} name={presenter?.name} onStop={api.toggleScreen} />
+      <ShareChip show={(state.screen || !!presenter) && !remoteChipNote(rc).text} mine={state.screen} name={presenter?.name} others={othersSharing.map((m) => m.name)} onStop={api.toggleScreen} />
       <div className="vstage-controls">
         <button
           type="button"
@@ -1672,7 +1800,7 @@ const GroupVideoStage: React.FC<{
             {state.screen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
           </button>
         )}
-        <RequestControlButton rc={rc} available={!!presenter} target={presenter ? { id: presenter.id, name: presenter.name } : undefined} />
+        <RequestControlButton rc={rc} available={!!viewedShare} target={viewedShare ? { id: viewedShare.id, name: viewedShare.name } : undefined} />
         <button
           type="button"
           className={`vstage-btn${myHand ? " is-hand" : ""}`}
@@ -1688,6 +1816,49 @@ const GroupVideoStage: React.FC<{
             <UserPlus size={20} />
           </button>
         )}
+        <div className="gstage-layout-wrap" ref={menuRef}>
+          <button
+            type="button"
+            className={`vstage-btn${menu ? " is-active" : ""}`}
+            onClick={() => setMenu((v) => !v)}
+            aria-label={`Change layout (now ${layoutLabel[choice]})`}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            data-tip="Change layout"
+          >
+            <LayoutGrid size={20} />
+          </button>
+          {menu && (
+            <div className="gstage-layouts" role="menu" aria-label="Change layout">
+              <b className="gstage-layouts-title">Change layout</b>
+              {(
+                [
+                  ["auto", Sparkles, "Auto", "Shared screens big, people beside them"],
+                  ["tiled", LayoutGrid, "Tiled", "Everyone the same size"],
+                  ["spotlight", Square, "Spotlight", "Only the main screen or person"],
+                  ["sidebar", PanelRight, "Sidebar", "Main view, everyone else beside it"],
+                ] as const
+              ).map(([key, Icon, label, hint]) => (
+                <button key={key} type="button" role="menuitemradio" aria-checked={choice === key} className={choice === key ? "is-on" : ""} onClick={() => pick(key)}>
+                  <Icon size={18} />
+                  <span>
+                    <b>{label}</b>
+                    <small>{hint}</small>
+                  </span>
+                  {choice === key && <Check size={16} className="gstage-layouts-check" />}
+                </button>
+              ))}
+              {pinnedHere !== null && (
+                <button type="button" className="gstage-layouts-unpin" onClick={() => (setPinned(null), setMenu(false))}>
+                  <PinOff size={16} />
+                  <span>
+                    <b>Unpin</b>
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         <button
           type="button"
           className={`vstage-btn${api.chatOpen ? " is-active" : ""}`}
