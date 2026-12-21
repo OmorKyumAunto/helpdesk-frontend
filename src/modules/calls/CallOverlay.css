@@ -716,9 +716,10 @@ body.hdcall-fills-screen .hdchat-heads { display: none !important; }
 }
 /* what is going on, and Stop */
 .rc-chip {
-  /* centred with margins, not a transform: its slide-in animation uses the transform */
-  position: fixed; top: 78px; left: 0; right: 0; z-index: 2700; margin: 0 auto; width: fit-content;
-  display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 24px);
+  /* bottom right, just above the page's chat and assistant buttons (and above DBL Remote Help's own bar,
+     which sits in the screen's bottom right corner on the controlled PC) */
+  position: fixed; right: 18px; bottom: 108px; z-index: 2700; width: fit-content;
+  display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 36px);
   padding: 7px 7px 7px 14px; border-radius: 999px;
   background: rgba(20, 22, 31, 0.92); border: 1px solid rgba(255, 255, 255, 0.1);
   -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
@@ -733,6 +734,16 @@ body.hdcall-fills-screen .hdchat-heads { display: none !important; }
   background: #ef4444; color: #fff; font: inherit; font-size: 12.5px; font-weight: 600;
 }
 .rc-chip button:hover { background: #dc2626; }
+/* a group call's other people: who controls whose PC, with nothing to press */
+.rc-chip.is-plain { padding-right: 14px; }
+/* the call fills the screen: in the corner beside the call's buttons, never over them */
+body.hdcall-fills-screen .rc-chip { right: 20px; bottom: 32px; max-width: max(200px, calc(50vw - 310px)); }
+@media (max-width: 900px) {
+  body.hdcall-fills-screen .rc-chip { bottom: 98px; max-width: calc(100vw - 40px); }
+}
+/* group call, while I control this person's PC: their screen is clear of its label and buttons, so every
+   corner of it can be clicked */
+.gstage-tile.is-rc .gstage-label, .gstage-tile.is-rc .gstage-host, .gstage-tile.is-rc .gstage-hand { display: none; }
 .rc-chip.is-wait .rc-chip-dot { background: #f59e0b; box-shadow: none; animation: rc-blink 1.2s ease-in-out infinite; }
 /* "No admin rights": a quiet tag, the explanation is in its tooltip */
 .rc-chip .rc-chip-tag {

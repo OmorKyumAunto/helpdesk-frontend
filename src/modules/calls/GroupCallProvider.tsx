@@ -21,6 +21,7 @@ import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
 import { pushDeviceId } from "../webpush/webPush";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { CALL_UPGRADED_EVENT, CallUpgradedDetail } from "./callUpgrade";
+import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, useRemoteControl } from "./RemoteControl";
 import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
 import {
   DeviceChoice,
@@ -559,13 +560,28 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   /** Shares a screen, window or tab with everyone in the call (the browser asks which), or stops. */
-  const toggleScreen = async () => {
-    if (screenRef.current) return stopScreen();
-    if (stateRef.current.phase !== "active" || !canShareScreen()) return;
+  const toggleScreen = async () => (screenRef.current ? stopScreen() : shareScreen(false));
+
+  /** Shares the entire screen (what remote control needs), replacing a shared window or tab. */
+  const shareEntireScreen = async () => {
+    if (screenRef.current) await stopScreen();
+    await shareScreen(true);
+  };
+
+  /** What I'm sharing: the entire screen ("monitor"), a window or a tab, and its size. */
+  const screenInfo = (): ScreenInfo => {
+    const track = screenRef.current;
+    if (!track) return null;
+    const st = track.getSettings() as MediaTrackSettings & { displaySurface?: string };
+    return { surface: st.displaySurface, width: st.width, height: st.height };
+  };
+
+  const shareScreen = async (preferEntireScreen: boolean) => {
+    if (screenRef.current || stateRef.current.phase !== "active" || !canShareScreen()) return;
     const attempt = attemptRef.current;
     let track: MediaStreamTrack;
     try {
-      track = await getScreen();
+      track = await getScreen(preferEntireScreen);
     } catch (e) {
       const text = screenShareError(e);
       if (text) message.error(text);
@@ -644,6 +660,22 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     keepChosenView();
     setState((s) => ({ ...s, view, expanded: view === "window" ? s.expanded : false }));
   };
+
+  // remote control of a shared screen: anyone in the call can ask the person who shares (one at a time)
+  const rc = useRemoteControl(state.room?.call_id ?? null, live, state.me?.id ?? null);
+  // controlling someone's PC: the call window opens full screen for precise pointing
+  useEffect(() => {
+    if (rc.role === "controller" && rc.state === "live") {
+      keepChosenView();
+      setState((s) => ({ ...s, view: "window", expanded: true }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rc.role, rc.state]);
+  // the controlled person stopped sharing their screen: control stops too
+  useEffect(() => {
+    if (rc.role === "target" && (rc.state === "starting" || rc.state === "live") && !state.screen) rc.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.screen, rc.role, rc.state]);
 
   /** No working microphone yet: try it again, swap it in for everyone, then unmute. */
   const retryMicrophone = async () => {
@@ -1079,12 +1111,14 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       {createPortal(
         // ringing, joining and "call ended" always use the pill
         live && state.view === "window" ? (
-          <GroupVideoStage api={api} levelOf={levelOf} mic={localRef} />
+          <GroupVideoStage api={api} levelOf={levelOf} mic={localRef} rc={rc} />
         ) : (
           <GroupCallCard api={api} levelOf={levelOf} mini={live && state.view === "mini"} pos={pillPos} />
         ),
         document.body,
       )}
+      <RemoteConsent rc={rc} screen={screenInfo} sharing={state.screen} shareEntireScreen={() => void shareEntireScreen()} />
+      <RemoteChip rc={rc} />
     </GroupCallContext.Provider>
   );
 };
@@ -1458,11 +1492,12 @@ const TileVideo: React.FC<{ stream: MediaStream | null; mirror?: boolean }> = ({
   return <video ref={ref} className={mirror ? "is-mirror" : undefined} autoPlay playsInline muted />;
 };
 
-const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => number; mic: React.MutableRefObject<MediaStream | null> }> = ({
-  api,
-  levelOf,
-  mic,
-}) => {
+const GroupVideoStage: React.FC<{
+  api: GroupCallApi;
+  levelOf: (id: number) => number;
+  mic: React.MutableRefObject<MediaStream | null>;
+  rc: RemoteControl;
+}> = ({ api, levelOf, mic, rc }) => {
   const micBtn = useRef<HTMLButtonElement | null>(null);
   useMicLevel(mic, micBtn);
   const { state, streams, preview, screen } = api;
@@ -1494,6 +1529,9 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
     : [];
   const others = members.filter((m) => m.id !== me?.id);
   const presenter = others.find((m) => sharing(m.id));
+  // I'm controlling this person's PC: their screen takes my mouse and keyboard (nothing else lies over it)
+  const controlling = rc.role === "controller" && rc.state === "live";
+  const controlled = controlling ? others.find((m) => m.id === rc.targetId && sharing(m.id)) : undefined;
   const status =
     state.notice ||
     (others.length === 0
@@ -1522,7 +1560,11 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
           const camOn = mine ? state.camera || shares : !!state.remoteCams[m.id] && !!stream && stream.getVideoTracks().length > 0;
           const link = mine ? "connected" : state.links[m.id] || "connecting";
           return (
-            <div key={m.id} className={`gstage-tile is-${link}${shares && camOn ? " is-screen" : ""}${m.hand ? " has-hand" : ""}`} data-tile={m.id}>
+            <div
+              key={m.id}
+              className={`gstage-tile is-${link}${shares && camOn ? " is-screen" : ""}${m.hand ? " has-hand" : ""}${controlled?.id === m.id ? " is-rc" : ""}`}
+              data-tile={m.id}
+            >
               {camOn ? (
                 <TileVideo stream={stream} mirror={mine && !shares} />
               ) : (
@@ -1545,6 +1587,7 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
                   </button>
                 </span>
               )}
+              {controlled?.id === m.id && shares && camOn && <RemoteSurface rc={rc} video="video" />}
               <span className="gstage-label">
                 {shares && <MonitorUp size={12} />}
                 {mine ? (shares ? "Your screen" : "You") : shares ? `${m.name}'s screen` : m.name}
@@ -1568,7 +1611,7 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
         <div className={`vstage-status${others.length && !state.notice ? " is-live" : ""}`}>{status}</div>
       </div>
       {api.chatOpen && room && <InCallChat conversationId={room.conversation_id} title={room.group_name || "Group"} onClose={api.toggleChat} />}
-      {(state.screen || presenter) && (
+      {(state.screen || (presenter && !controlling)) && (
         <div className={`vstage-chip${state.screen ? " is-me" : ""}`} role="status">
           <MonitorUp size={14} />
           {state.screen ? (
@@ -1617,6 +1660,7 @@ const GroupVideoStage: React.FC<{ api: GroupCallApi; levelOf: (id: number) => nu
             {state.screen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
           </button>
         )}
+        <RequestControlButton rc={rc} available={!!presenter} target={presenter ? { id: presenter.id, name: presenter.name } : undefined} />
         <button
           type="button"
           className={`vstage-btn${myHand ? " is-hand" : ""}`}

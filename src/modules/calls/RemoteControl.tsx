@@ -6,15 +6,17 @@ import { CircleCheck, Download, Hand, Monitor, MonitorUp, MousePointer2, PhoneOf
 import { socket } from "../../hooks/socket";
 import { apiBaseUrl } from "../../app/slice/baseQuery";
 
-/* Remote control in one-to-one calls, like Teams' Request control. Either person can ask to control the
-   other's screen while it's shared; the other person allows it each time (and can decline, then be
-   asked again). A web page can't move the mouse, so the controlled PC runs DBL Remote Help, a small
+/* Remote control in calls, like Teams' Request control. In a one-to-one call either person can ask to
+   control the other's screen while it's shared; in a group call anyone can ask the person who is sharing
+   (one person controls at a time, and everyone in the call sees who controls whose PC). The person asked
+   allows it each time (and can decline, then be asked again). A web page can't move the mouse, so the controlled PC runs DBL Remote Help, a small
    Windows program (Backend/remote-helper) opened with a one-time token: through the dblhelp:// link
    once it has run on that PC, or as a download the first time. The server relays input only while the
    session is live (Backend/api/v1/socket/remote.js). */
 
 export type RcState = "idle" | "asking" | "starting" | "live";
-type Role = "controller" | "target" | null;
+/** watcher: in a group call where someone else controls another person's PC */
+type Role = "controller" | "target" | "watcher" | null;
 type RcInput =
   | { k: "move"; x: number; y: number }
   | { k: "down" | "up"; b: "left" | "right" | "middle"; x: number; y: number }
@@ -41,12 +43,15 @@ export type RemoteControl = {
   role: Role;
   controller: string;
   target: string;
+  /** the controlled person's user id */
+  targetId: number | null;
   /** the controlled person: the launch token while the helper starts */
   token: string | null;
   admin: boolean;
   secure: boolean;
   update: string | null;
-  request: () => void;
+  /** asks for control; in a group call, of this person's screen */
+  request: (targetId?: number) => void;
   answer: (allow: boolean, screen: ScreenInfo) => Promise<void>;
   stop: () => void;
   send: (e: RcInput) => void;
@@ -86,12 +91,15 @@ const launchHelper = (url: string) => {
   window.setTimeout(() => frame.remove(), 3000);
 };
 
-const IDLE = { state: "idle" as RcState, role: null as Role, controller: "", target: "", token: null as string | null, admin: false, secure: false, update: null as string | null };
+const IDLE = { state: "idle" as RcState, role: null as Role, controller: "", target: "", targetId: null as number | null, token: null as string | null, admin: false, secure: false, update: null as string | null };
 
-export function useRemoteControl(callId: string | null, active: boolean): RemoteControl {
+/** `meId` (group calls): my user id, to tell whether I control, am controlled, or only watch. */
+export function useRemoteControl(callId: string | null, active: boolean, meId?: number | null): RemoteControl {
   const [s, setS] = useState(IDLE);
   const callRef = useRef(callId);
   callRef.current = callId;
+  const meRef = useRef(meId);
+  meRef.current = meId;
   const roleRef = useRef<Role>(null);
   roleRef.current = s.role;
 
@@ -99,18 +107,31 @@ export function useRemoteControl(callId: string | null, active: boolean): Remote
     const mine = (p?: { call_id?: string }) => !!p && !!callRef.current && p.call_id === callRef.current;
     const onRequest = (p: Status) => {
       if (!mine(p)) return;
-      setS({ ...IDLE, state: "asking", role: "target", controller: p.controller.name, target: p.target.name });
+      setS({ ...IDLE, state: "asking", role: "target", controller: p.controller.name, target: p.target.name, targetId: p.target.id });
     };
     const onStatus = (p: Status) => {
       if (!mine(p)) return;
-      setS((prev) => ({ ...prev, state: p.state, controller: p.controller.name, target: p.target.name, admin: !!p.admin, secure: !!p.secure, update: p.update || null }));
+      // a group call tells everyone in it: someone else's session makes me a watcher
+      const me = meRef.current;
+      const watching = !!me && p.controller.id !== me && p.target.id !== me;
+      setS((prev) => ({
+        ...prev,
+        role: watching ? "watcher" : prev.role,
+        state: p.state,
+        controller: p.controller.name,
+        target: p.target.name,
+        targetId: p.target.id,
+        admin: !!p.admin,
+        secure: !!p.secure,
+        update: p.update || null,
+      }));
       if (p.state === "live" && roleRef.current === "target") localStorage.setItem(READY_KEY, "1");
     };
     const onEnded = (p: Status & { reason: string }) => {
       if (!mine(p)) return;
       const role = roleRef.current;
       setS(IDLE);
-      if (p.reason === "call_ended") return;
+      if (p.reason === "call_ended" || role === "watcher") return;
       if (role === "controller" && p.reason === "declined") message.info(`${p.target.name} declined remote control.`);
       else if (role === "controller" && p.reason === "no_answer") message.info(`${p.target.name} ${ENDED_TEXT.no_answer}.`);
       else if (ENDED_TEXT[p.reason] && p.reason !== "no_answer") message.info(ENDED_TEXT[p.reason] + ".");
@@ -131,11 +152,22 @@ export function useRemoteControl(callId: string | null, active: boolean): Remote
     if (!active) setS(IDLE);
   }, [active, callId]);
 
-  const request = () => {
+  // a group call joined while someone controls a PC in it: show that here too
+  useEffect(() => {
+    if (!active || !callId || !meId) return;
+    socket.timeout(8000).emit("rc:state", { call_id: callId }, (err: unknown, res?: { session?: Status | null }) => {
+      const p = res?.session;
+      if (err || !p || p.call_id !== callRef.current || p.controller.id === meId || p.target.id === meId) return;
+      setS((prev) => (prev.state === "idle" ? { ...IDLE, state: p.state, role: "watcher", controller: p.controller.name, target: p.target.name, targetId: p.target.id } : prev));
+    });
+  }, [active, callId, meId]);
+
+  const request = (targetId?: number) => {
     if (!callRef.current) return;
-    socket.timeout(8000).emit("rc:request", { call_id: callRef.current }, (err: unknown, res?: Status & { ok: boolean; message?: string }) => {
+    const ask = { call_id: callRef.current, ...(targetId ? { user_id: targetId } : {}) };
+    socket.timeout(8000).emit("rc:request", ask, (err: unknown, res?: Status & { ok: boolean; message?: string }) => {
       if (err || !res?.ok) return void message.error(res?.message || "Couldn't ask for remote control.");
-      setS({ ...IDLE, state: "asking", role: "controller", controller: res.controller.name, target: res.target.name });
+      setS({ ...IDLE, state: "asking", role: "controller", controller: res.controller.name, target: res.target.name, targetId: res.target.id });
     });
   };
 
@@ -366,7 +398,8 @@ export const RemoteConsent: React.FC<{
   );
 };
 
-/* ── A small chip at the top: what is going on, and Stop ── */
+/* ── A small chip at the bottom right: what is going on, and Stop (2026-12-21: it was at the top; the user
+   wants every control notice small and at the bottom right, like DBL Remote Help's own bar) ── */
 
 export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
   let text = "";
@@ -376,21 +409,23 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
   if (rc.role === "controller") {
     if (rc.state === "asking") (text = `Asking ${rc.target} to allow control…`), (action = "Cancel");
     else if (rc.state === "starting") (text = `${rc.target} is opening DBL Remote Help…`), (action = "Cancel");
-    else if (rc.state === "live" && rc.secure) text = `Windows is asking ${rc.target} for permission. Ask them to click Yes on their PC.`;
+    else if (rc.state === "live" && rc.secure) text = `Waiting for ${rc.target} to click Yes on their PC`; // the screen itself shows the longer explanation
     else if (rc.state === "live") (text = `Controlling ${rc.target}`), (limited = !rc.admin);
   } else if (rc.role === "target" && rc.state === "live") {
     text = `${rc.controller} is controlling your PC`;
+  } else if (rc.role === "watcher" && rc.state === "live") {
+    (text = `${rc.controller} is controlling ${rc.target}'s PC`), (action = "");
   }
   return createPortal(
     <AnimatePresence>
       {text && (
         <motion.div
           key="rc-chip"
-          className={`rc-chip${rc.state === "live" ? " is-live" : ""}${rc.state === "live" && rc.secure ? " is-wait" : ""}`}
+          className={`rc-chip${rc.state === "live" ? " is-live" : ""}${rc.state === "live" && rc.secure ? " is-wait" : ""}${action ? "" : " is-plain"}`}
           role="status"
-          initial={{ opacity: 0, y: -10 }}
+          initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -10 }}
+          exit={{ opacity: 0, y: 10 }}
         >
           <i className="rc-chip-dot" />
           <span>{text}</span>
@@ -402,9 +437,11 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
               No admin rights
             </span>
           )}
-          <button type="button" onClick={rc.stop}>
-            {action}
-          </button>
+          {action && (
+            <button type="button" onClick={rc.stop}>
+              {action}
+            </button>
+          )}
         </motion.div>
       )}
     </AnimatePresence>,
@@ -414,18 +451,24 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
 
 /* ── The controller's button, in the call window's controls ── */
 
-export const RequestControlButton: React.FC<{ rc: RemoteControl; available: boolean }> = ({ rc, available }) => {
+/* `target` (group calls): the person whose shared screen the request is for. */
+export const RequestControlButton: React.FC<{ rc: RemoteControl; available: boolean; target?: { id: number; name: string } }> = ({
+  rc,
+  available,
+  target,
+}) => {
   const coarse = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
-  if (rc.role === "target" || coarse) return null;
+  // not for the person being controlled, and not while someone else in the call is controlling
+  if (rc.role === "target" || rc.role === "watcher" || coarse) return null;
   const on = rc.role === "controller" && rc.state !== "idle";
   // only while the other person shares their screen (there is nothing to control otherwise)
   if (!on && !available) return null;
-  const label = on ? "Stop remote control" : "Request control";
+  const label = on ? "Stop remote control" : target ? `Request control of ${target.name}'s screen` : "Request control";
   return (
     <button
       type="button"
       className={`vstage-btn${on ? " is-sharing" : ""}`}
-      onClick={on ? rc.stop : rc.request}
+      onClick={on ? rc.stop : () => rc.request(target?.id)}
       aria-label={label}
       aria-pressed={on}
       data-tip={on ? "Stop control" : "Request control"}
@@ -439,7 +482,8 @@ export const RequestControlButton: React.FC<{ rc: RemoteControl; available: bool
 
 const BUTTON: Record<number, "left" | "middle" | "right"> = { 0: "left", 1: "middle", 2: "right" };
 
-export const RemoteSurface: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
+/* `video`: where the shared screen's <video> is, looked up inside the surface's parent (a group call: its tile). */
+export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({ rc, video: videoSelector = "video.vstage-remote" }) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const pending = useRef<{ x: number; y: number } | null>(null);
   const [focused, setFocused] = useState(false);
@@ -448,7 +492,7 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
 
   // where the picture sits inside the video element (letterboxed: object-fit contain)
   const toScreen = (clientX: number, clientY: number) => {
-    const video = ref.current?.parentElement?.querySelector<HTMLVideoElement>("video.vstage-remote");
+    const video = ref.current?.parentElement?.querySelector<HTMLVideoElement>(videoSelector);
     if (!video || !video.videoWidth || !video.videoHeight) return null;
     const r = video.getBoundingClientRect();
     const scale = Math.min(r.width / video.videoWidth, r.height / video.videoHeight);
