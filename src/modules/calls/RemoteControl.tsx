@@ -37,6 +37,8 @@ type Status = {
   update?: string | null;
   /** DBL Remote Help on that PC can send and receive files and copied text (1.0.6 and later) */
   files?: boolean;
+  /** files sent to that PC go where the person works: pasted, or dropped on a folder (1.0.7 and later) */
+  paste?: boolean;
 };
 
 /** A file on the way between the two PCs (Backend/api/v1/socket/remoteFiles.js). */
@@ -54,7 +56,15 @@ export type RcFile = {
   to: string;
   /** the controller's download address (files from the PC) */
   url?: string;
+  /** files to the PC (1.0.7 and later): where the helper put it ("Desktop", "Documents › Reports") */
+  where?: string | null;
+  /** it was pasted with Ctrl+V (into whatever was in front on that PC) */
+  pasted?: boolean;
 };
+/** Where files sent to the PC go (1.0.7 and later; older helpers save in Downloads › DBL Remote Help):
+    paste: Ctrl+V on the screen, pasted on that PC like a local paste; drop: into the folder or desktop under
+    the drop point (x, y: 0..1 of their screen); here: the folder open in front there. */
+export type SendHow = { mode: "paste" } | { mode: "drop"; x: number; y: number } | { mode: "here" };
 const FILE_ACTIVE = new Set(["waiting", "sending", "checking"]);
 export type ScreenInfo = { surface?: string; width?: number; height?: number } | null;
 
@@ -74,10 +84,12 @@ export type RemoteControl = {
   controllerId: number | null;
   /** files and copied text work in this session */
   files: boolean;
+  /** files go where the person works on that PC (pasted, dropped on a folder), not only to Downloads */
+  paste: boolean;
   /** files on the way, and the ones that just finished */
   transfers: RcFile[];
   /** the controller sends files to the controlled PC */
-  sendFiles: (list: File[]) => void;
+  sendFiles: (list: File[], how?: SendHow) => void;
   cancelFile: (id: string) => void;
   /** the controller's copied text, sent just before a paste on the other PC */
   sendClip: (text: string) => void;
@@ -134,6 +146,7 @@ const IDLE = {
   secure: false,
   update: null as string | null,
   files: false,
+  paste: false,
 };
 
 const apiOrigin = () => new URL(apiBaseUrl).origin;
@@ -191,6 +204,7 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
         targetId: p.target.id,
         controllerId: p.controller.id,
         files: !!p.files,
+        paste: !!p.paste,
         admin: !!p.admin,
         secure: !!p.secure,
         update: p.update || null,
@@ -308,14 +322,15 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
     if (callRef.current && text) socket.emit("rc:clip", { call_id: callRef.current, text: text.slice(0, 100000) });
   };
 
-  /** One file to the controlled PC: announced, then sent in pieces straight to it (nothing is stored on the server). */
-  const sendOne = (file: File) =>
+  /** One file to the controlled PC: announced, then sent in pieces straight to it (nothing is stored on the server).
+      `where`: how it is put on that PC (mode, drop point, and for a paste the batch it is pasted with). */
+  const sendOne = (file: File, where: Record<string, unknown>) =>
     new Promise<void>((resolve) => {
       const call = callRef.current;
       if (!call) return resolve();
       socket
         .timeout(10000)
-        .emit("rc:file-send", { call_id: call, name: file.name, size: file.size }, async (err: unknown, res?: { ok: boolean; id?: string; url?: string; part?: number; message?: string }) => {
+        .emit("rc:file-send", { call_id: call, name: file.name, size: file.size, ...where }, async (err: unknown, res?: { ok: boolean; id?: string; url?: string; part?: number; message?: string }) => {
           if (err || !res?.ok || !res.id || !res.url) {
             message.error(res?.message || `Couldn't send ${file.name}.`);
             return resolve();
@@ -337,10 +352,14 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
     });
   // one file after another: each gets the whole line
   const queue = useRef(Promise.resolve());
-  const sendFiles = (list: File[]) => {
+  const sendFiles = (list: File[], how?: SendHow) => {
+    // a folder comes as an empty entry (the browser can't read inside it)
     const files = list.filter((f) => f.size > 0);
-    if (list.length && !files.length) message.info("Folders and empty files can't be sent. Pick the files themselves.");
-    files.forEach((f) => (queue.current = queue.current.then(() => sendOne(f))));
+    if (files.length < list.length) message.info(files.length ? "Folders and empty files were left out. Zip a folder to send it." : "Folders can't be sent. Zip the folder first, then send the zip.");
+    if (!files.length) return;
+    // files sent together go together on that PC (a paste of several files is one paste, when the last is in)
+    const where: Record<string, unknown> = how ? { ...how, batch: (Math.random().toString(36).slice(2) + "0000000000").slice(0, 10), count: files.length } : {};
+    files.forEach((f) => (queue.current = queue.current.then(() => sendOne(f, where))));
   };
   const cancelFile = (id: string) => {
     stopped.current.add(id);
@@ -527,10 +546,25 @@ export const RemoteConsent: React.FC<{
                   </a>
                 </div>
                 <p className="rcm-note rc-alt">
-                  {storeLink ? "From the Store: once it's installed, click Open DBL Remote Help above. " : ""}
+                  {storeLink ? `From the Store: once it's ${rc.update ? "updated" : "installed"}, click Open DBL Remote Help ${rc.update ? "below" : "above"}. ` : ""}
                   The installer doesn't come from the Store, so the first time Windows may say "Windows protected your PC": click More info, then
                   Run anyway.
                 </p>
+              </div>
+            )}
+            {/* updated from the Store: it doesn't connect by itself, so it's opened again (the link is still good) */}
+            {links && rc.update && storeLink && (
+              <div className="rcm-actions is-single">
+                <a
+                  className="rcm-btn rc-download"
+                  href={links.open}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    launchHelper(links.open);
+                  }}
+                >
+                  <MousePointer2 size={17} /> Open DBL Remote Help
+                </a>
               </div>
             )}
             <button type="button" className="rcm-cancel" onClick={rc.stop}>
@@ -598,7 +632,11 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
                 className="rc-chip-icon"
                 onClick={() => picker.current?.click()}
                 aria-label={`Send files to ${rc.target}'s PC`}
-                title={`Send files to ${rc.target}'s PC (or drop them on their screen)`}
+                title={
+                  rc.paste
+                    ? `Send files into the folder open on ${rc.target}'s PC (or copy files here and press Ctrl+V on their screen)`
+                    : `Send files to ${rc.target}'s PC (or drop them on their screen)`
+                }
               >
                 <Paperclip size={15} />
               </button>
@@ -608,7 +646,7 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
                 multiple
                 hidden
                 onChange={(e) => {
-                  rc.sendFiles(Array.from(e.target.files || []));
+                  rc.sendFiles(Array.from(e.target.files || []), { mode: "here" });
                   e.target.value = "";
                 }}
               />
@@ -631,6 +669,17 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
 const fmtSize = (n: number) =>
   n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(n >= 104857600 ? 0 : 1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
 
+/** Where a file sent to the PC ended up: "Pasted", "Saved on the Desktop", "Saved in Documents › Reports". */
+const placed = (f: RcFile, role: Role) => {
+  const at = f.where ? (f.where === "Desktop" ? "on the Desktop" : `in ${f.where}`) : "";
+  if (f.pasted) return at ? `Pasted ${at}` : role === "controller" ? "Pasted on their PC" : "Pasted";
+  if (at) return `Saved ${at}`;
+  return role === "controller" ? "Saved on their PC" : "Saved in Downloads";
+};
+
+const placedLong = (f: RcFile) =>
+  [f.pasted ? "pasted" : "saved", f.where ? (f.where === "Desktop" ? "on the Desktop" : `in ${f.where}`) : f.pasted ? "" : "in Downloads › DBL Remote Help"].filter(Boolean).join(" ");
+
 const fileLine = (f: RcFile, role: Role) => {
   const toPc = f.dir === "to_pc";
   const iSend = (role === "controller") === toPc;
@@ -644,12 +693,7 @@ const fileLine = (f: RcFile, role: Role) => {
     case "checking":
       return { where, status: "Checking for viruses…", pct: 100, tone: "" };
     case "done":
-      return {
-        where,
-        status: toPc ? (role === "controller" ? "Saved on their PC" : "Saved in Downloads") : role === "controller" ? "Downloaded" : "Sent",
-        pct: 100,
-        tone: f.note ? "is-note" : "is-done",
-      };
+      return { where, status: toPc ? placed(f, role) : role === "controller" ? "Downloaded" : "Sent", pct: 100, tone: f.note ? "is-note" : "is-done" };
     case "blocked":
       return { where, status: f.note || "Blocked: a virus was found", pct: 100, tone: "is-bad" };
     default:
@@ -670,7 +714,7 @@ export const RemoteFiles: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
               <div
                 key={f.id}
                 className={`rc-file ${line.tone}`}
-                title={f.state === "done" && f.dir === "to_pc" ? `${f.name}: saved in Downloads › DBL Remote Help on ${rc.role === "controller" ? `${f.to}'s PC` : "this PC"}` : f.name}
+                title={f.state === "done" && f.dir === "to_pc" ? `${f.name}: ${placedLong(f)} on ${rc.role === "controller" ? `${f.to}'s PC` : "this PC"}` : f.name}
               >
                 <span className="rc-file-icon" aria-hidden="true">
                   {f.dir === "to_pc" ? <ArrowUpFromLine size={14} /> : <ArrowDownToLine size={14} />}
@@ -748,18 +792,57 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
   const [dropping, setDropping] = useState(false);
   const live = rc.role === "controller" && rc.state === "live";
   const send = rc.send;
-  // keys go out in order; a paste first sends this PC's copied text, then the Ctrl+V itself
+  // Keys go out in order. Ctrl+V is a paste, like on one PC: the browser hands this PC's clipboard to the
+  // page (the paste event just after the key). Copied text goes over first, then the Ctrl+V itself; copied
+  // files go to that PC and DBL Remote Help pastes them there once they're in (the V stays here).
   const keys = useRef(Promise.resolve());
+  const pasteWait = useRef<((how: "files" | "text" | "late") => void) | null>(null);
+  const keepV = useRef(false); // this V was a file paste: its key isn't sent
   const readClip = () =>
     Promise.race([navigator.clipboard?.readText?.() ?? Promise.resolve(""), new Promise<string>((r) => window.setTimeout(() => r(""), 600))]).catch(() => "");
   const sendKey = (code: string, down: boolean, paste = false) => {
-    keys.current = keys.current.then(async () => {
-      if (paste && rc.files) {
-        const text = await readClip();
-        if (text) rc.sendClip(text);
+    if (paste) {
+      const decided = new Promise<"files" | "text" | "late">((resolve) => {
+        pasteWait.current = resolve;
+        window.setTimeout(() => resolve("late"), 400); // no paste event came (another browser): as before
+      });
+      keys.current = keys.current.then(async () => {
+        const how = await decided;
+        if (how === "files") {
+          keepV.current = true;
+          return;
+        }
+        if (how === "late" && rc.files) {
+          const text = await readClip();
+          if (text) rc.sendClip(text);
+        }
+        send({ k: "key", code, down });
+      });
+      return;
+    }
+    keys.current = keys.current.then(() => {
+      if (code === "KeyV" && keepV.current) {
+        if (!down) keepV.current = false; // held down (repeats) until it's let go
+        return;
       }
       send({ k: "key", code, down });
     });
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    const decide = pasteWait.current;
+    if (!decide) return;
+    pasteWait.current = null;
+    e.preventDefault();
+    e.stopPropagation();
+    // copied text wins (Excel and Word also put a picture of the copied part on the clipboard)
+    const text = e.clipboardData?.getData("text/plain") || "";
+    const list = Array.from(e.clipboardData?.files || []);
+    if (!text && list.length && rc.files) {
+      rc.sendFiles(list, { mode: "paste" });
+      return decide("files");
+    }
+    if (text && rc.files) rc.sendClip(text);
+    decide("text");
   };
 
   // where the picture sits inside the video element (letterboxed: object-fit contain)
@@ -834,10 +917,13 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key === "Process" || !e.code) return; // typing through an input method
-        e.preventDefault();
         e.stopPropagation();
-        sendKey(e.code, true, e.code === "KeyV" && (e.ctrlKey || e.metaKey) && !e.repeat);
+        const paste = e.code === "KeyV" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.repeat;
+        // a paste keeps its default: the browser then hands over what's copied (onPaste)
+        if (!paste || !rc.files) e.preventDefault();
+        sendKey(e.code, true, paste && rc.files);
       }}
+      onPaste={onPaste}
       onKeyUp={(e) => {
         if (!e.code) return;
         e.preventDefault();
@@ -849,6 +935,9 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
         if (!dropping) setDropping(true);
+        // their pointer follows, so it's clear which folder the files go into
+        const p = rc.paste ? toScreen(e.clientX, e.clientY) : null;
+        if (p?.inside) pending.current = { x: p.x, y: p.y };
       }}
       onDragLeave={(e) => {
         if (!ref.current?.contains(e.relatedTarget as Node)) setDropping(false);
@@ -857,7 +946,8 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
         if (!rc.files) return;
         e.preventDefault();
         setDropping(false);
-        rc.sendFiles(Array.from(e.dataTransfer.files || []));
+        const p = toScreen(e.clientX, e.clientY);
+        rc.sendFiles(Array.from(e.dataTransfer.files || []), p ? { mode: "drop", x: clamp(p.x), y: clamp(p.y) } : { mode: "here" });
       }}
       onFocus={() => setFocused(true)}
       onBlur={() => {
@@ -865,13 +955,22 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
         send({ k: "release" }); // nothing stays pressed on the other PC
       }}
     >
-      {dropping && (
-        <div className="rc-surface-drop" aria-hidden="true">
-          <ArrowUpFromLine size={26} />
-          <b>Drop to send to {rc.target}'s PC</b>
-          <small>It's saved in Downloads › DBL Remote Help</small>
-        </div>
-      )}
+      {dropping &&
+        (rc.paste ? (
+          // their screen stays in view: the files go into the folder (or desktop) under the pointer
+          <div className="rc-surface-drop is-place" aria-hidden="true">
+            <span>
+              <ArrowUpFromLine size={15} />
+              Drop on a folder or the desktop on {rc.target}'s PC
+            </span>
+          </div>
+        ) : (
+          <div className="rc-surface-drop" aria-hidden="true">
+            <ArrowUpFromLine size={26} />
+            <b>Drop to send to {rc.target}'s PC</b>
+            <small>It's saved in Downloads › DBL Remote Help</small>
+          </div>
+        ))}
       {rc.secure ? (
         // Windows' secure desktop: the share shows nothing new and no input gets through until it's answered
         <div className="rc-surface-wait" role="status">

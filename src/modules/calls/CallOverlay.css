@@ -770,6 +770,12 @@ body.hdcall-fills-screen .rc-files { right: 20px; bottom: 84px; }
 }
 .rc-surface-drop b { font-size: 16px; font-weight: 600; }
 .rc-surface-drop small { font-size: 12.5px; color: rgba(255, 255, 255, 0.75); }
+/* 1.0.7 and later: drop on a folder there, so the screen stays clear and a small note sits at the top */
+.rc-surface-drop.is-place { inset: 6px; justify-content: flex-start; padding-top: 12px; background: none; border-color: rgba(147, 197, 253, 0.75); }
+.rc-surface-drop.is-place > span {
+  display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82); font-size: 12.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
 @media (prefers-reduced-motion: reduce) { .rc-file-bar > i { transition: none; } }
 .rc-chip.is-wait .rc-chip-dot { background: #f59e0b; box-shadow: none; animation: rc-blink 1.2s ease-in-out infinite; }
 /* "No admin rights": a quiet tag, the explanation is in its tooltip */
