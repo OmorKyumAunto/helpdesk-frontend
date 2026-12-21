@@ -15,7 +15,8 @@ import CardViewButtons from "./CardViewButtons";
 import { CallView, useAutoWindow } from "./useCallView";
 import { usePillDrag } from "./usePillDrag";
 import { useMicLevel } from "./micLevel";
-import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, useRemoteControl } from "./RemoteControl";
+import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, remoteChipNote, useRemoteControl } from "./RemoteControl";
+import ShareChip from "./ShareChip";
 import { socket } from "../../hooks/socket";
 import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
 import { pushDeviceId } from "../webpush/webPush";
@@ -1352,22 +1353,7 @@ const VideoStage: React.FC<{
       ) : (
         state.camera && preview && <VideoEl stream={preview} className="vstage-local" mirror />
       )}
-      {/* not while controlling their PC: the chip at the top already says so */}
-      {((theirScreen && !(rc.role === "controller" && rc.state === "live")) || state.screen) && (
-        <div className={`vstage-chip${state.screen ? " is-me" : ""}`} role="status">
-          <MonitorUp size={14} />
-          {state.screen ? (
-            <>
-              <span className="vstage-chip-text">You're sharing your screen</span>
-              <button type="button" onClick={api.toggleScreen}>
-                Stop
-              </button>
-            </>
-          ) : (
-            <span className="vstage-chip-text">{state.peer?.name || "They"} is sharing their screen</span>
-          )}
-        </div>
-      )}
+      <ShareChip show={(!!theirScreen || state.screen) && !remoteChipNote(rc).text} mine={state.screen} name={state.peer?.name} onStop={api.toggleScreen} />
       <div className="vstage-controls">
         <button
           type="button"

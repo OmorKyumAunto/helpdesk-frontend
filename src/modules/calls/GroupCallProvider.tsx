@@ -21,7 +21,8 @@ import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
 import { pushDeviceId } from "../webpush/webPush";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { CALL_UPGRADED_EVENT, CallUpgradedDetail } from "./callUpgrade";
-import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, useRemoteControl } from "./RemoteControl";
+import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, remoteChipNote, useRemoteControl } from "./RemoteControl";
+import ShareChip from "./ShareChip";
 import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
 import {
   DeviceChoice,
@@ -1611,21 +1612,7 @@ const GroupVideoStage: React.FC<{
         <div className={`vstage-status${others.length && !state.notice ? " is-live" : ""}`}>{status}</div>
       </div>
       {api.chatOpen && room && <InCallChat conversationId={room.conversation_id} title={room.group_name || "Group"} onClose={api.toggleChat} />}
-      {(state.screen || (presenter && !controlling)) && (
-        <div className={`vstage-chip${state.screen ? " is-me" : ""}`} role="status">
-          <MonitorUp size={14} />
-          {state.screen ? (
-            <>
-              <span className="vstage-chip-text">You're sharing your screen</span>
-              <button type="button" onClick={api.toggleScreen}>
-                Stop
-              </button>
-            </>
-          ) : (
-            <span className="vstage-chip-text">{presenter?.name} is sharing their screen</span>
-          )}
-        </div>
-      )}
+      <ShareChip show={(state.screen || !!presenter) && !remoteChipNote(rc).text} mine={state.screen} name={presenter?.name} onStop={api.toggleScreen} />
       <div className="vstage-controls">
         <button
           type="button"

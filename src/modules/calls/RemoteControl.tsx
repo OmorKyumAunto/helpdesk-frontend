@@ -401,7 +401,9 @@ export const RemoteConsent: React.FC<{
 /* ── A small chip at the bottom right: what is going on, and Stop (2026-12-21: it was at the top; the user
    wants every control notice small and at the bottom right, like DBL Remote Help's own bar) ── */
 
-export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
+/** What the chip says (empty: no chip). The screen-sharing chip uses the same spot and stays hidden while
+ *  this has text. */
+export const remoteChipNote = (rc: RemoteControl) => {
   let text = "";
   let action = "Stop";
   // while controlling, keep it to a few words: the person's screen is what matters
@@ -416,6 +418,11 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
   } else if (rc.role === "watcher" && rc.state === "live") {
     (text = `${rc.controller} is controlling ${rc.target}'s PC`), (action = "");
   }
+  return { text, action, limited };
+};
+
+export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
+  const { text, action, limited } = remoteChipNote(rc);
   return createPortal(
     <AnimatePresence>
       {text && (
