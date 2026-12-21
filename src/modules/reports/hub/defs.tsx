@@ -1,6 +1,7 @@
 import dayjs from "dayjs";
 import { CalendarClock, ChartNoAxesCombined, ClipboardCheck, ClipboardList, HandCoins, Package, Ticket } from "lucide-react";
 import React from "react";
+import { PhotoFill } from "../../chat/utils/photos";
 import type { ExportCol } from "./exporting";
 import { Params, ReportKey, Row } from "./hubApi";
 import { Preset, bucketText, dateText, duration, hours, money, num, pctText, share, taka } from "./ranges";
@@ -35,7 +36,7 @@ export type Kpi = {
   good?: "up" | "down";
   note?: string;
 };
-export type DimRow = { id: string | number; name: string; value: number; note?: string; color?: string; /** shown in place of the number (a rate) */ text?: string };
+export type DimRow = { id: string | number; name: string; value: number; note?: string; color?: string; /** a person's employee ID (their photo) */ employeeId?: string; /** shown in place of the number (a rate) */ text?: string };
 export type Dim = { key: string; label: string; filter?: string; rows: (s: Row) => DimRow[]; /** what the shares are of (the report's total when not given) */ total?: (s: Row) => number; /** the rows are people (shown with their initials) */ people?: boolean; title?: string };
 export type Col = { key: string; title: string; sort?: string; align?: "right"; hide?: "md" | "lg"; width?: number | string; render: (r: Row) => React.ReactNode };
 export type Detail = { title: string; tag?: React.ReactNode; groups: { title?: string; items: [string, React.ReactNode][] }[] };
@@ -157,14 +158,16 @@ export const initials = (name?: string | null) =>
     .join("")
     .toUpperCase();
 const AVATAR_TONES = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#e11d48", "#0284c7", "#0d9488", "#c026d3"];
-/** A person's initials on their own steady colour. */
-export const Avatar: React.FC<{ name?: string | null; size?: number }> = ({ name, size = 26 }) => {
+/** A person's photo when they have one (found by user id or employee ID), else their initials on their own steady colour. */
+export const Avatar: React.FC<{ name?: string | null; size?: number; userId?: string | number | null; employeeId?: string | number | null }> = ({ name, size = 26, userId, employeeId }) => {
   const n = String(name || "?");
   let h = 0;
   for (let i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) >>> 0;
   return (
     <i className="rp-ava" style={{ ["--c" as any]: AVATAR_TONES[h % AVATAR_TONES.length], width: size, height: size, fontSize: Math.round(size * 0.4) }} aria-hidden="true">
-      {initials(n)}
+      <PhotoFill userId={Number(userId) > 0 ? Number(userId) : null} employeeId={employeeId != null ? String(employeeId) : null}>
+        {initials(n)}
+      </PhotoFill>
     </i>
   );
 };
@@ -173,7 +176,7 @@ const Mono: React.FC<{ children: React.ReactNode }> = ({ children }) => <span cl
 const Person: React.FC<{ name?: string | null; id?: string | null }> = ({ name, id }) =>
   name ? (
     <span className="rp-person">
-      <Avatar name={name} />
+      <Avatar name={name} employeeId={id} />
       {name}
       {id && <small>{id}</small>}
     </span>
@@ -1073,7 +1076,7 @@ const disbursements: ReportDef = {
     { key: "category", label: "Category", title: "Top categories", filter: "category", rows: (s) => (s.categories || []).map((c: Row) => ({ id: c.id, name: c.name || "No category", value: c.total })) },
     { key: "unit", label: "Unit", title: "Top units", filter: "unit", rows: (s) => (s.units || []).map((c: Row) => ({ id: c.id, name: c.name, value: c.total })) },
     { key: "department", label: "Department", title: "Top departments", filter: "department", rows: (s) => (s.departments || []).map((c: Row) => ({ id: c.id, name: c.name, value: c.total })) },
-    { key: "person", label: "Person", title: "Most items received", people: true, filter: "person", rows: (s) => (s.people || []).map((c: Row) => ({ id: c.id, name: c.name || c.employee_id, value: c.total, note: c.employee_id })) },
+    { key: "person", label: "Person", title: "Most items received", people: true, filter: "person", rows: (s) => (s.people || []).map((c: Row) => ({ id: c.id, name: c.name || c.employee_id, value: c.total, note: c.employee_id, employeeId: c.employee_id || undefined })) },
     {
       key: "staff",
       label: "Staff type",

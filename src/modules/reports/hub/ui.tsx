@@ -374,13 +374,13 @@ export const FilterBar: React.FC<{ r: Report }> = ({ r }) => {
           filterOption={(text, o: any) => `${o?.label || ""} ${o?.sub || ""}`.toLowerCase().includes(text.replace(/[[\]]/g, "").trim().toLowerCase())}
           labelRender={(o) => (
             <span className="rp-pick__on" title={`${f.label}: ${String(o.label || "")}`}>
-              <Avatar name={String(o.label || "")} size={f.hero ? 24 : 20} />
-              {o.label}
+              <Avatar name={String(o.label || "")} userId={o.value} size={f.hero ? 26 : 22} />
+              <span className="rp-pick__name">{o.label}</span>
             </span>
           )}
           optionRender={(o) => (
             <span className="rp-pick__opt">
-              <Avatar name={String(o.label || "")} size={28} />
+              <Avatar name={String(o.label || "")} userId={o.value} employeeId={(o.data as any)?.sub} size={30} />
               <span>
                 <b>{o.label}</b>
                 {(o.data as any)?.sub && <small>ID {(o.data as any).sub}</small>}
@@ -613,7 +613,7 @@ const PersonCard: React.FC<{ r: Report }> = ({ r }) => {
         <X size={14} />
       </button>
       <div className="rp-who__top">
-        <Avatar name={name} size={46} />
+        <Avatar name={name} userId={f.value} employeeId={who?.employee_id} size={46} />
         <div>
           <b title={name}>{name}</b>
           <small title={[who?.employee_id && `ID ${who.employee_id}`, who?.designation].filter(Boolean).join(" · ")}>{[who?.employee_id && `ID ${who.employee_id}`, who?.designation].filter(Boolean).join(" · ") || "Combined report"}</small>
@@ -967,7 +967,7 @@ export const DimCard: React.FC<{ r: Report; dim: Dim; tone: Tone }> = ({ r, dim,
             const on = current !== undefined && String(current) === String(x.id);
             const body = (
               <>
-                {dim.people ? <Avatar name={x.name} size={30} /> : <span className="rp-rows__rank">{i + 1}</span>}
+                {dim.people ? <Avatar name={x.name} userId={dim.filter === "user_id" ? x.id : undefined} employeeId={x.employeeId} size={30} /> : <span className="rp-rows__rank">{i + 1}</span>}
                 <span className="rp-rows__name">
                   <b title={x.name}>{x.name}</b>
                   {x.note && <small>{x.note}</small>}

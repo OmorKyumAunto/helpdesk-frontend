@@ -168,7 +168,7 @@
 .rp-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .rp-pick > svg { position: absolute; left: 10px; z-index: 1; color: var(--rp-accent-2); pointer-events: none; }
 .rp .rp-select--pick.ant-select { width: 176px; max-width: 100%; }
-.rp-pick.is-set .rp-select--pick.ant-select { width: 204px; }
+.rp-pick.is-set .rp-select--pick.ant-select { width: 236px; }
 .rp .rp-select--pick .ant-select-selector { padding-inline-start: 32px !important; }
 .rp .rp-select--pick .ant-select-selection-search { inset-inline-start: 32px !important; }
 .rp-pick.is-set .rp-select--pick .ant-select-selector { padding-inline-start: 7px !important; background: var(--rp-accent-soft); border-color: #bfdbfe; }
@@ -180,7 +180,10 @@
 .rp .rp-pick--hero .rp-select--pick .ant-select-selection-placeholder { color: #4338ca; font-weight: 600; }
 .rp .rp-pick--hero.is-set .rp-select--pick .ant-select-selector { padding-inline-start: 8px !important; }
 .rp .rp-pick--hero.is-set .rp-select--pick .ant-select-selection-search { inset-inline-start: 40px !important; }
-.rp-pick__on { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--rp-ink); max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* the chosen person: face and name on one centre line, a long name ends in "…" before the arrow */
+.rp .rp-select--pick .ant-select-selection-item { display: flex; align-items: center; padding-inline-end: 20px; }
+.rp-pick__on { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; font-weight: 600; color: var(--rp-ink); line-height: 1.2; }
+.rp-pick__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-pick__on .rp-ava { flex-shrink: 0; }
 .rp-pick__opt { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rp-pick__opt > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
@@ -359,7 +362,7 @@
 .rp-load--rows > div > span:last-child { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 
 /* ── pieces shared with the records panel ── */
-.rp-ava { display: inline-grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--c, #2563eb) 15%, #fff); color: color-mix(in srgb, var(--c, #2563eb) 88%, #0f172a); font-style: normal; font-weight: 700; flex-shrink: 0; letter-spacing: 0.01em; }
+.rp-ava { display: inline-grid; place-items: center; overflow: hidden; line-height: 1; border-radius: 50%; background: color-mix(in srgb, var(--c, #2563eb) 15%, #fff); color: color-mix(in srgb, var(--c, #2563eb) 88%, #0f172a); font-style: normal; font-weight: 700; flex-shrink: 0; letter-spacing: 0.01em; }
 .rp-dot { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 8px; border-radius: 99px; background: color-mix(in srgb, var(--c, #64748b) 16%, #fff); color: color-mix(in srgb, var(--c, #64748b) 45%, #0f172a); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .rp-dot i { width: 6px; height: 6px; border-radius: 50%; background: var(--c, #64748b); flex-shrink: 0; }
 .rp-strong { font-weight: 600; color: var(--rp-ink); }
