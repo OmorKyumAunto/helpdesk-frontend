@@ -468,6 +468,42 @@ export const tuneVideoSender = async (sender: RTCRtpSender | undefined | null, g
    The shared screen goes out on the call's video channel in place of the camera (replaceTrack, no
    reconnecting), and the other side is told with call:signal { type: 'media', video, screen }. */
 
+/** Remote control is on over this shared screen: smooth over sharp (up to 30 frames a second and more
+    bandwidth), so the pointer and windows follow without lag; off: back to sharp-text sharing. */
+export const tuneScreenForControl = async (sender: RTCRtpSender | undefined | null, on: boolean, group = false) => {
+  const track = sender?.track;
+  if (!sender || !track) return;
+  try {
+    await track.applyConstraints({ frameRate: on ? { ideal: 30, max: 30 } : { ideal: 15, max: 30 }, width: { max: 1920 }, height: { max: 1080 } });
+  } catch {
+    // the capture keeps its settings
+  }
+  if (!on) return tuneScreenSender(sender, group);
+  try {
+    const p = sender.getParameters();
+    if (!p.encodings || !p.encodings.length) return;
+    p.encodings[0].maxBitrate = group ? 4_000_000 : 8_000_000;
+    p.encodings[0].maxFramerate = 30;
+    (p as unknown as { degradationPreference?: string }).degradationPreference = "balanced";
+    await sender.setParameters(p);
+  } catch {
+    // the browser's own limits apply
+  }
+};
+
+/** The controller's side: the other PC's screen is shown as soon as it arrives (no extra playout buffer);
+    off: the browser decides again. */
+export const lowLatencyReceiver = (receiver: RTCRtpReceiver | undefined | null, on: boolean) => {
+  if (!receiver) return;
+  const r = receiver as unknown as Record<string, unknown>;
+  try {
+    if ("jitterBufferTarget" in r) r.jitterBufferTarget = on ? 0 : null;
+    else if ("playoutDelayHint" in r) r.playoutDelayHint = on ? 0 : null;
+  } catch {
+    // not supported
+  }
+};
+
 /** Desktop browsers can share a screen; phones' browsers can't. */
 export const canShareScreen = () => typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
 

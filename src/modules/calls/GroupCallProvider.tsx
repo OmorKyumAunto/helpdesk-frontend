@@ -21,7 +21,7 @@ import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
 import { pushDeviceId } from "../webpush/webPush";
 import ChatAvatar from "../chat/components/ChatAvatar";
 import { CALL_UPGRADED_EVENT, CallUpgradedDetail } from "./callUpgrade";
-import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, remoteChipNote, useRemoteControl } from "./RemoteControl";
+import { RemoteChip, RemoteConsent, RemoteControl, RemoteFiles, RemoteSurface, RequestControlButton, ScreenInfo, remoteChipNote, useRemoteControl } from "./RemoteControl";
 import ShareChip from "./ShareChip";
 import { playEndTone, playJoinTone, playLeaveTone, playRingtone, stopTones } from "./callTones";
 import {
@@ -42,6 +42,8 @@ import {
   getScreen,
   screenShareError,
   tuneScreenSender,
+  tuneScreenForControl,
+  lowLatencyReceiver,
   tuneVideoSender,
   videoTransceiver,
   connectionReport,
@@ -678,6 +680,28 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.screen, rc.role, rc.state]);
 
+  // control mode: while my PC is controlled, my shared screen goes smooth (30 frames a second, more
+  // bandwidth); while I control, their screen is shown without an extra playout buffer. Both go back
+  // when control ends, so ordinary screen sharing stays sharp and light.
+  const tunedSender = useRef<RTCRtpSender | null>(null);
+  const tunedReceivers = useRef<RTCRtpReceiver[]>([]);
+  useEffect(() => {
+    const sending = rc.role === "target" && rc.state === "live" && state.screen;
+    const watching = rc.role === "controller" && rc.state === "live";
+    const sender = sending ? ((rc.controllerId && peers.current.get(rc.controllerId)?.pc && videoTransceiver(peers.current.get(rc.controllerId)!.pc)?.sender) || null) : null;
+    if (sender && sender !== tunedSender.current) void tuneScreenForControl(sender, true, true);
+    if (tunedSender.current && tunedSender.current !== sender) {
+      if (state.screen) void tuneScreenForControl(tunedSender.current, false, true); // still sharing: back to sharp text
+      tunedSender.current = null;
+    }
+    if (sender) tunedSender.current = sender;
+    const receivers = watching ? ((rc.targetId && peers.current.get(rc.targetId)?.pc.getReceivers().filter((r) => r.track?.kind === "video")) || []) : [];
+    receivers.forEach((r) => lowLatencyReceiver(r, true));
+    tunedReceivers.current.filter((r) => !receivers.includes(r)).forEach((r) => lowLatencyReceiver(r, false));
+    tunedReceivers.current = receivers;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rc.role, rc.state, rc.controllerId, rc.targetId, state.screen]);
+
   /** No working microphone yet: try it again, swap it in for everyone, then unmute. */
   const retryMicrophone = async () => {
     const old = localRef.current;
@@ -1120,6 +1144,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       )}
       <RemoteConsent rc={rc} screen={screenInfo} sharing={state.screen} shareEntireScreen={() => void shareEntireScreen()} />
       <RemoteChip rc={rc} />
+      <RemoteFiles rc={rc} />
     </GroupCallContext.Provider>
   );
 };

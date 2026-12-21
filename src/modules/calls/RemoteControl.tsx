@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Modal, Spin, message } from "antd";
-import { CircleCheck, Download, Hand, Monitor, MonitorUp, MousePointer2, PhoneOff, ShieldCheck, Store } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, CircleCheck, Download, Hand, Monitor, MonitorUp, MousePointer2, Paperclip, PhoneOff, ShieldCheck, Store, X } from "lucide-react";
 import { socket } from "../../hooks/socket";
 import { apiBaseUrl } from "../../app/slice/baseQuery";
 
@@ -35,7 +35,27 @@ type Status = {
   secure?: boolean;
   /** the helper on that PC is out of date (its version): it must be updated before it can connect */
   update?: string | null;
+  /** DBL Remote Help on that PC can send and receive files and copied text (1.0.6 and later) */
+  files?: boolean;
 };
+
+/** A file on the way between the two PCs (Backend/api/v1/socket/remoteFiles.js). */
+export type RcFile = {
+  id: string;
+  /** to_pc: from the controller to the controlled PC; to_controller: the other way */
+  dir: "to_pc" | "to_controller";
+  name: string;
+  size: number;
+  /** bytes that have reached the other side */
+  done: number;
+  state: "waiting" | "sending" | "checking" | "done" | "blocked" | "failed" | "cancelled";
+  note?: string | null;
+  from: string;
+  to: string;
+  /** the controller's download address (files from the PC) */
+  url?: string;
+};
+const FILE_ACTIVE = new Set(["waiting", "sending", "checking"]);
 export type ScreenInfo = { surface?: string; width?: number; height?: number } | null;
 
 export type RemoteControl = {
@@ -50,6 +70,17 @@ export type RemoteControl = {
   admin: boolean;
   secure: boolean;
   update: string | null;
+  /** the controller's user id (group calls: whose connection gets the smooth picture) */
+  controllerId: number | null;
+  /** files and copied text work in this session */
+  files: boolean;
+  /** files on the way, and the ones that just finished */
+  transfers: RcFile[];
+  /** the controller sends files to the controlled PC */
+  sendFiles: (list: File[]) => void;
+  cancelFile: (id: string) => void;
+  /** the controller's copied text, sent just before a paste on the other PC */
+  sendClip: (text: string) => void;
   /** asks for control; in a group call, of this person's screen */
   request: (targetId?: number) => void;
   answer: (allow: boolean, screen: ScreenInfo) => Promise<void>;
@@ -91,11 +122,48 @@ const launchHelper = (url: string) => {
   window.setTimeout(() => frame.remove(), 3000);
 };
 
-const IDLE = { state: "idle" as RcState, role: null as Role, controller: "", target: "", targetId: null as number | null, token: null as string | null, admin: false, secure: false, update: null as string | null };
+const IDLE = {
+  state: "idle" as RcState,
+  role: null as Role,
+  controller: "",
+  target: "",
+  targetId: null as number | null,
+  controllerId: null as number | null,
+  token: null as string | null,
+  admin: false,
+  secure: false,
+  update: null as string | null,
+  files: false,
+};
+
+const apiOrigin = () => new URL(apiBaseUrl).origin;
+/** A download from the API without leaving the call page (a hidden frame; the server says "attachment"). */
+const downloadInFrame = (path: string) => {
+  const frame = document.createElement("iframe");
+  frame.style.display = "none";
+  frame.src = apiOrigin() + path;
+  document.body.appendChild(frame);
+  window.setTimeout(() => frame.remove(), 10 * 60 * 1000);
+};
+/** Writes text to this PC's clipboard; when the page isn't focused (the browser refuses), on the next focus. */
+let pendingClip: string | null = null;
+const writeClip = (text: string) => {
+  pendingClip = text;
+  const go = () =>
+    navigator.clipboard
+      ?.writeText(pendingClip || "")
+      .then(() => (pendingClip = null))
+      .catch(() => window.addEventListener("focus", go, { once: true }));
+  if (document.hasFocus()) void go();
+  else window.addEventListener("focus", go, { once: true });
+};
 
 /** `meId` (group calls): my user id, to tell whether I control, am controlled, or only watch. */
 export function useRemoteControl(callId: string | null, active: boolean, meId?: number | null): RemoteControl {
   const [s, setS] = useState(IDLE);
+  const [transfers, setTransfers] = useState<RcFile[]>([]);
+  const downloads = useRef(new Set<string>()); // files from the PC whose download has started here
+  const stopped = useRef(new Set<string>()); // files that ended: their upload loop stops
   const callRef = useRef(callId);
   callRef.current = callId;
   const meRef = useRef(meId);
@@ -107,7 +175,7 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
     const mine = (p?: { call_id?: string }) => !!p && !!callRef.current && p.call_id === callRef.current;
     const onRequest = (p: Status) => {
       if (!mine(p)) return;
-      setS({ ...IDLE, state: "asking", role: "target", controller: p.controller.name, target: p.target.name, targetId: p.target.id });
+      setS({ ...IDLE, state: "asking", role: "target", controller: p.controller.name, target: p.target.name, targetId: p.target.id, controllerId: p.controller.id });
     };
     const onStatus = (p: Status) => {
       if (!mine(p)) return;
@@ -121,6 +189,8 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
         controller: p.controller.name,
         target: p.target.name,
         targetId: p.target.id,
+        controllerId: p.controller.id,
+        files: !!p.files,
         admin: !!p.admin,
         secure: !!p.secure,
         update: p.update || null,
@@ -137,19 +207,47 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
       else if (ENDED_TEXT[p.reason] && p.reason !== "no_answer") message.info(ENDED_TEXT[p.reason] + ".");
       else if (p.reason !== "declined" && p.reason !== "no_answer") message.info("Remote control ended.");
     };
+    // files on the way: shown to both people; a file from the PC downloads on the controller's side
+    const onFile = (p: RcFile & { call_id: string }) => {
+      if (!mine(p)) return;
+      setTransfers((list) => {
+        const i = list.findIndex((x) => x.id === p.id);
+        const next = i < 0 ? [...list, p] : list.map((x) => (x.id === p.id ? { ...x, ...p, url: p.url || x.url } : x));
+        return next.slice(-8);
+      });
+      if (p.dir === "to_controller" && p.url && roleRef.current === "controller" && !downloads.current.has(p.id)) {
+        downloads.current.add(p.id);
+        downloadInFrame(p.url);
+      }
+      if (!FILE_ACTIVE.has(p.state)) {
+        stopped.current.add(p.id);
+        window.setTimeout(() => setTransfers((list) => list.filter((x) => x.id !== p.id)), p.state === "done" ? 6000 : 12000);
+      }
+    };
+    // text copied on the controlled PC: on the controller's clipboard too
+    const onClip = (p: { call_id: string; text: string }) => {
+      if (mine(p) && roleRef.current === "controller" && typeof p.text === "string") writeClip(p.text);
+    };
     socket.on("rc:request", onRequest);
     socket.on("rc:status", onStatus);
     socket.on("rc:ended", onEnded);
+    socket.on("rc:file", onFile);
+    socket.on("rc:clip", onClip);
     return () => {
       socket.off("rc:request", onRequest);
       socket.off("rc:status", onStatus);
       socket.off("rc:ended", onEnded);
+      socket.off("rc:file", onFile);
+      socket.off("rc:clip", onClip);
     };
   }, []);
 
   // the call ended or changed: nothing is going on any more
   useEffect(() => {
-    if (!active) setS(IDLE);
+    if (!active) {
+      setS(IDLE);
+      setTransfers([]);
+    }
   }, [active, callId]);
 
   // a group call joined while someone controls a PC in it: show that here too
@@ -199,10 +297,57 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
   };
 
   const send = (e: RcInput) => {
-    if (callRef.current) socket.emit("rc:input", { call_id: callRef.current, e });
+    if (!callRef.current) return;
+    // a mouse move that can't go out at once is dropped (volatile): the next one is newer anyway, so the
+    // pointer never trails behind a queue of old positions on a slow line
+    if (e.k === "move") socket.volatile.emit("rc:input", { call_id: callRef.current, e });
+    else socket.emit("rc:input", { call_id: callRef.current, e });
   };
 
-  return { ...s, request, answer, stop, send };
+  const sendClip = (text: string) => {
+    if (callRef.current && text) socket.emit("rc:clip", { call_id: callRef.current, text: text.slice(0, 100000) });
+  };
+
+  /** One file to the controlled PC: announced, then sent in pieces straight to it (nothing is stored on the server). */
+  const sendOne = (file: File) =>
+    new Promise<void>((resolve) => {
+      const call = callRef.current;
+      if (!call) return resolve();
+      socket
+        .timeout(10000)
+        .emit("rc:file-send", { call_id: call, name: file.name, size: file.size }, async (err: unknown, res?: { ok: boolean; id?: string; url?: string; part?: number; message?: string }) => {
+          if (err || !res?.ok || !res.id || !res.url) {
+            message.error(res?.message || `Couldn't send ${file.name}.`);
+            return resolve();
+          }
+          const part = res.part || 8 * 1024 * 1024;
+          let offset = 0;
+          try {
+            while (offset < file.size && !stopped.current.has(res.id)) {
+              const piece = file.slice(offset, Math.min(offset + part, file.size));
+              const r = await fetch(`${apiOrigin()}${res.url}?offset=${offset}`, { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: piece });
+              if (!r.ok) break; // the server says why (rc:file), shown in the list
+              offset += piece.size;
+            }
+          } catch {
+            // the network dropped: the server stops the file after a minute and says so
+          }
+          resolve();
+        });
+    });
+  // one file after another: each gets the whole line
+  const queue = useRef(Promise.resolve());
+  const sendFiles = (list: File[]) => {
+    const files = list.filter((f) => f.size > 0);
+    if (list.length && !files.length) message.info("Folders and empty files can't be sent. Pick the files themselves.");
+    files.forEach((f) => (queue.current = queue.current.then(() => sendOne(f))));
+  };
+  const cancelFile = (id: string) => {
+    stopped.current.add(id);
+    if (callRef.current) socket.emit("rc:file-cancel", { call_id: callRef.current, id });
+  };
+
+  return { ...s, transfers, request, answer, stop, send, sendClip, sendFiles, cancelFile };
 }
 
 /* ── The controlled person: allow / deny, then open the helper ── */
@@ -423,6 +568,8 @@ export const remoteChipNote = (rc: RemoteControl) => {
 
 export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
   const { text, action, limited } = remoteChipNote(rc);
+  const picker = useRef<HTMLInputElement | null>(null);
+  const canSend = rc.role === "controller" && rc.state === "live" && rc.files && !rc.secure;
   return createPortal(
     <AnimatePresence>
       {text && (
@@ -444,11 +591,115 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
               No admin rights
             </span>
           )}
+          {canSend && (
+            <>
+              <button
+                type="button"
+                className="rc-chip-icon"
+                onClick={() => picker.current?.click()}
+                aria-label={`Send files to ${rc.target}'s PC`}
+                title={`Send files to ${rc.target}'s PC (or drop them on their screen)`}
+              >
+                <Paperclip size={15} />
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  rc.sendFiles(Array.from(e.target.files || []));
+                  e.target.value = "";
+                }}
+              />
+            </>
+          )}
           {action && (
             <button type="button" onClick={rc.stop}>
               {action}
             </button>
           )}
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body,
+  );
+};
+
+/* ── Files on the way: a small stack just above the chip, for both people ── */
+
+const fmtSize = (n: number) =>
+  n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(n >= 104857600 ? 0 : 1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
+
+const fileLine = (f: RcFile, role: Role) => {
+  const toPc = f.dir === "to_pc";
+  const iSend = (role === "controller") === toPc;
+  const where = toPc ? (role === "controller" ? `to ${f.to}'s PC` : `from ${f.from}`) : role === "controller" ? `from ${f.from}'s PC` : `to ${f.to}`;
+  const pct = f.size ? Math.min(100, Math.floor((f.done / f.size) * 100)) : 0;
+  switch (f.state) {
+    case "waiting":
+      return { where, status: iSend ? "Starting…" : "Waiting…", pct: 0, tone: "" };
+    case "sending":
+      return { where, status: `${pct}% · ${fmtSize(f.done)} of ${fmtSize(f.size)}`, pct, tone: "" };
+    case "checking":
+      return { where, status: "Checking for viruses…", pct: 100, tone: "" };
+    case "done":
+      return {
+        where,
+        status: toPc ? (role === "controller" ? "Saved on their PC" : "Saved in Downloads") : role === "controller" ? "Downloaded" : "Sent",
+        pct: 100,
+        tone: f.note ? "is-note" : "is-done",
+      };
+    case "blocked":
+      return { where, status: f.note || "Blocked: a virus was found", pct: 100, tone: "is-bad" };
+    default:
+      return { where, status: f.note || (f.state === "cancelled" ? "Stopped" : "Didn't arrive"), pct, tone: "is-bad" };
+  }
+};
+
+export const RemoteFiles: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
+  const show = rc.transfers.length > 0 && (rc.role === "controller" || rc.role === "target");
+  return createPortal(
+    <AnimatePresence>
+      {show && (
+        <motion.div key="rc-files" className="rc-files" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} aria-live="polite">
+          {rc.transfers.map((f) => {
+            const line = fileLine(f, rc.role);
+            const active = FILE_ACTIVE.has(f.state);
+            return (
+              <div
+                key={f.id}
+                className={`rc-file ${line.tone}`}
+                title={f.state === "done" && f.dir === "to_pc" ? `${f.name}: saved in Downloads › DBL Remote Help on ${rc.role === "controller" ? `${f.to}'s PC` : "this PC"}` : f.name}
+              >
+                <span className="rc-file-icon" aria-hidden="true">
+                  {f.dir === "to_pc" ? <ArrowUpFromLine size={14} /> : <ArrowDownToLine size={14} />}
+                </span>
+                <span className="rc-file-text">
+                  <b title={f.name}>{f.name}</b>
+                  <small>
+                    {line.where} · {line.status}
+                  </small>
+                  {f.note && f.state === "done" && <small className="rc-file-note">{f.note}</small>}
+                  {active && (
+                    <i className="rc-file-bar">
+                      <i style={{ width: `${line.pct}%` }} />
+                    </i>
+                  )}
+                </span>
+                {active && f.dir === "to_controller" && rc.role === "controller" && f.url && f.state === "waiting" && (
+                  <button type="button" className="rc-file-btn" onClick={() => downloadInFrame(f.url as string)} aria-label={`Download ${f.name}`} title="Download">
+                    <Download size={14} />
+                  </button>
+                )}
+                {active && (
+                  <button type="button" className="rc-file-btn" onClick={() => rc.cancelFile(f.id)} aria-label={`Stop ${f.name}`} title="Stop">
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </motion.div>
       )}
     </AnimatePresence>,
@@ -494,8 +745,22 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
   const ref = useRef<HTMLDivElement | null>(null);
   const pending = useRef<{ x: number; y: number } | null>(null);
   const [focused, setFocused] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const live = rc.role === "controller" && rc.state === "live";
   const send = rc.send;
+  // keys go out in order; a paste first sends this PC's copied text, then the Ctrl+V itself
+  const keys = useRef(Promise.resolve());
+  const readClip = () =>
+    Promise.race([navigator.clipboard?.readText?.() ?? Promise.resolve(""), new Promise<string>((r) => window.setTimeout(() => r(""), 600))]).catch(() => "");
+  const sendKey = (code: string, down: boolean, paste = false) => {
+    keys.current = keys.current.then(async () => {
+      if (paste && rc.files) {
+        const text = await readClip();
+        if (text) rc.sendClip(text);
+      }
+      send({ k: "key", code, down });
+    });
+  };
 
   // where the picture sits inside the video element (letterboxed: object-fit contain)
   const toScreen = (clientX: number, clientY: number) => {
@@ -571,13 +836,28 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
         if (e.key === "Process" || !e.code) return; // typing through an input method
         e.preventDefault();
         e.stopPropagation();
-        send({ k: "key", code: e.code, down: true });
+        sendKey(e.code, true, e.code === "KeyV" && (e.ctrlKey || e.metaKey) && !e.repeat);
       }}
       onKeyUp={(e) => {
         if (!e.code) return;
         e.preventDefault();
         e.stopPropagation();
-        send({ k: "key", code: e.code, down: false });
+        sendKey(e.code, false);
+      }}
+      onDragOver={(e) => {
+        if (!rc.files || !e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        if (!dropping) setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        if (!ref.current?.contains(e.relatedTarget as Node)) setDropping(false);
+      }}
+      onDrop={(e) => {
+        if (!rc.files) return;
+        e.preventDefault();
+        setDropping(false);
+        rc.sendFiles(Array.from(e.dataTransfer.files || []));
       }}
       onFocus={() => setFocused(true)}
       onBlur={() => {
@@ -585,6 +865,13 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
         send({ k: "release" }); // nothing stays pressed on the other PC
       }}
     >
+      {dropping && (
+        <div className="rc-surface-drop" aria-hidden="true">
+          <ArrowUpFromLine size={26} />
+          <b>Drop to send to {rc.target}'s PC</b>
+          <small>It's saved in Downloads › DBL Remote Help</small>
+        </div>
+      )}
       {rc.secure ? (
         // Windows' secure desktop: the share shows nothing new and no input gets through until it's answered
         <div className="rc-surface-wait" role="status">
@@ -593,7 +880,7 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
           <small>Windows is showing a permission prompt on their PC. Only they can see and answer it.</small>
         </div>
       ) : (
-        !focused && <span className="rc-surface-hint">Click to control {rc.target}'s PC</span>
+        !focused && !dropping && <span className="rc-surface-hint">Click to control {rc.target}'s PC</span>
       )}
     </div>
   );

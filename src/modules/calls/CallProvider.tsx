@@ -15,7 +15,7 @@ import CardViewButtons from "./CardViewButtons";
 import { CallView, useAutoWindow } from "./useCallView";
 import { usePillDrag } from "./usePillDrag";
 import { useMicLevel } from "./micLevel";
-import { RemoteChip, RemoteConsent, RemoteControl, RemoteSurface, RequestControlButton, ScreenInfo, remoteChipNote, useRemoteControl } from "./RemoteControl";
+import { RemoteChip, RemoteConsent, RemoteControl, RemoteFiles, RemoteSurface, RequestControlButton, ScreenInfo, remoteChipNote, useRemoteControl } from "./RemoteControl";
 import ShareChip from "./ShareChip";
 import { socket } from "../../hooks/socket";
 import { CALL_PICKUP_EVENT, type PickupDetail } from "./pickup";
@@ -49,6 +49,8 @@ import {
   steadyPlayout,
   tuneOpus,
   tuneScreenSender,
+  tuneScreenForControl,
+  lowLatencyReceiver,
   tuneVideoSender,
   videoTransceiver,
 } from "./callMedia";
@@ -698,6 +700,28 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.screen, rc.role, rc.state]);
 
+  // control mode: while my PC is controlled, my shared screen goes smooth (30 frames a second, more
+  // bandwidth); while I control, their screen is shown without an extra playout buffer. Both go back
+  // when control ends, so ordinary screen sharing stays sharp and light.
+  const tunedSender = useRef<RTCRtpSender | null>(null);
+  const tunedReceivers = useRef<RTCRtpReceiver[]>([]);
+  useEffect(() => {
+    const sending = rc.role === "target" && rc.state === "live" && state.screen;
+    const watching = rc.role === "controller" && rc.state === "live";
+    const sender = sending ? (pcRef.current ? videoTransceiver(pcRef.current)?.sender || null : null) : null;
+    if (sender && sender !== tunedSender.current) void tuneScreenForControl(sender, true, false);
+    if (tunedSender.current && tunedSender.current !== sender) {
+      if (state.screen) void tuneScreenForControl(tunedSender.current, false, false); // still sharing: back to sharp text
+      tunedSender.current = null;
+    }
+    if (sender) tunedSender.current = sender;
+    const receivers = watching ? (pcRef.current?.getReceivers().filter((r) => r.track?.kind === "video") ?? []) : [];
+    receivers.forEach((r) => lowLatencyReceiver(r, true));
+    tunedReceivers.current.filter((r) => !receivers.includes(r)).forEach((r) => lowLatencyReceiver(r, false));
+    tunedReceivers.current = receivers;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rc.role, rc.state, rc.controllerId, rc.targetId, state.screen]);
+
   const setView = (view: CallView) => {
     keepChosenView();
     setState((s) => ({ ...s, view, expanded: view === "window" ? s.expanded : false }));
@@ -1043,6 +1067,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       )}
       <RemoteConsent rc={rc} screen={screenInfo} sharing={state.screen} shareEntireScreen={() => void shareEntireScreen()} />
       <RemoteChip rc={rc} />
+      <RemoteFiles rc={rc} />
       <AddPeopleModal
         open={addingPeople}
         exclude={state.peer ? [state.peer.id] : []}
