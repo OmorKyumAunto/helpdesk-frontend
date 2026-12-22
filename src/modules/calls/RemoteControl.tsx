@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Modal, Spin, message } from "antd";
-import { ArrowDownToLine, ArrowUpFromLine, CircleCheck, Download, Hand, Monitor, MonitorUp, MousePointer2, Paperclip, PhoneOff, ShieldCheck, Store, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, CircleCheck, ClipboardCopy, ClipboardPaste, Download, Hand, Monitor, MonitorUp, MousePointer2, Paperclip, PhoneOff, RefreshCw, ShieldCheck, Store, X } from "lucide-react";
 import { socket } from "../../hooks/socket";
 import { apiBaseUrl } from "../../app/slice/baseQuery";
 
@@ -39,6 +39,10 @@ type Status = {
   files?: boolean;
   /** files sent to that PC go where the person works: pasted, or dropped on a folder (1.0.7 and later) */
   paste?: boolean;
+  /** that PC's helper can copy and paste with the controller's PC (1.0.8 and later) */
+  clip?: boolean;
+  /** copy and paste is on: DBL Remote Help runs on the controller's PC too */
+  bridge?: boolean;
 };
 
 /** A file on the way between the two PCs (Backend/api/v1/socket/remoteFiles.js). */
@@ -60,6 +64,8 @@ export type RcFile = {
   where?: string | null;
   /** it was pasted with Ctrl+V (into whatever was in front on that PC) */
   pasted?: boolean;
+  /** copy and paste: copied on one PC, pasted on the other with the normal Paste */
+  clip?: boolean;
 };
 /** Where files sent to the PC go (1.0.7 and later; older helpers save in Downloads › DBL Remote Help):
     paste: Ctrl+V on the screen, pasted on that PC like a local paste; drop: into the folder or desktop under
@@ -67,6 +73,9 @@ export type RcFile = {
 export type SendHow = { mode: "paste" } | { mode: "drop"; x: number; y: number } | { mode: "here" };
 const FILE_ACTIVE = new Set(["waiting", "sending", "checking"]);
 export type ScreenInfo = { surface?: string; width?: number; height?: number } | null;
+/** The controller's small card about copy and paste: it just went on; it needs DBL Remote Help on their PC;
+    the copy on their PC is too old (from the Store: update there; from the website: it updates itself). */
+export type BridgeCard = null | "on" | "install" | "old-store" | "old-web";
 
 export type RemoteControl = {
   state: RcState;
@@ -93,6 +102,24 @@ export type RemoteControl = {
   cancelFile: (id: string) => void;
   /** the controller's copied text, sent just before a paste on the other PC */
   sendClip: (text: string) => void;
+  /** that PC's helper can copy and paste with the controller's PC (1.0.8 and later) */
+  clip: boolean;
+  /** copy and paste is on (DBL Remote Help runs on the controller's PC too): what's copied on either PC is
+      pasted on the other with the normal Paste, files, folders and text */
+  bridge: boolean;
+  /** the controller is turning copy and paste on (DBL Remote Help is opening on their PC) */
+  bridgeBusy: boolean;
+  bridgeCard: BridgeCard;
+  /** the controller's one-time token for DBL Remote Help on their own PC (the card's install links) */
+  bridgeToken: string | null;
+  bridgeOn: () => void;
+  bridgeOff: () => void;
+  /** the controller's first click on the other PC's screen: copy and paste starts if they use it (a click
+      lets the browser open DBL Remote Help, which it may not do by itself) */
+  wakeBridge: () => void;
+  closeBridgeCard: () => void;
+  /** copy and paste on: are the files copied on the controller's PC (their names) on the other PC's clipboard? */
+  clipReady: (names: string[]) => Promise<boolean>;
   /** asks for control; in a group call, of this person's screen */
   request: (targetId?: number) => void;
   answer: (allow: boolean, screen: ScreenInfo) => Promise<void>;
@@ -101,6 +128,9 @@ export type RemoteControl = {
 };
 
 const READY_KEY = "dblhelp_ready"; // this browser has seen the helper connect (the dialog then says so)
+const BRIDGE_KEY = "dblhelp_bridge"; // this browser's person uses copy and paste: it starts by itself next time
+const BRIDGE_HINT_MS = 7000; // after turning copy and paste on, how long DBL Remote Help gets before install options show
+const BRIDGE_ON_MS = 4500; // "Copy and paste is on" shows this long
 const INSTALL_HINT_MS = 3500; // after Allow, how long DBL Remote Help gets to connect before install options show
 const ENDED_TEXT: Record<string, string> = {
   no_answer: "didn't answer the remote-control request",
@@ -147,7 +177,10 @@ const IDLE = {
   update: null as string | null,
   files: false,
   paste: false,
+  clip: false,
+  bridge: false,
 };
+const NO_BRIDGE = { busy: false, card: null as BridgeCard, token: null as string | null };
 
 const apiOrigin = () => new URL(apiBaseUrl).origin;
 /** A download from the API without leaving the call page (a hidden frame; the server says "attachment"). */
@@ -183,6 +216,19 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
   meRef.current = meId;
   const roleRef = useRef<Role>(null);
   roleRef.current = s.role;
+  // copy and paste, on the controller's side
+  const [bridgeUi, setBridgeUi] = useState(NO_BRIDGE);
+  const bridgeTimer = useRef(0);
+  const bridgeOnTimer = useRef(0);
+  const bridgeClicked = useRef(false); // turned on with the button: say when it's on
+  const bridgeTried = useRef(false); // started by itself in this session
+  const bridgeWoke = useRef(false); // started again on the first click on their screen
+  const resetBridge = () => {
+    window.clearTimeout(bridgeTimer.current);
+    window.clearTimeout(bridgeOnTimer.current);
+    bridgeClicked.current = false;
+    setBridgeUi(NO_BRIDGE);
+  };
 
   useEffect(() => {
     const mine = (p?: { call_id?: string }) => !!p && !!callRef.current && p.call_id === callRef.current;
@@ -205,16 +251,31 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
         controllerId: p.controller.id,
         files: !!p.files,
         paste: !!p.paste,
+        clip: !!p.clip,
+        bridge: !!p.bridge,
         admin: !!p.admin,
         secure: !!p.secure,
         update: p.update || null,
       }));
       if (p.state === "live" && roleRef.current === "target") localStorage.setItem(READY_KEY, "1");
+      // copy and paste went on: remembered, so it starts by itself next time
+      if (p.bridge && roleRef.current === "controller") {
+        localStorage.setItem(BRIDGE_KEY, "1");
+        window.clearTimeout(bridgeTimer.current);
+        const said = bridgeClicked.current;
+        bridgeClicked.current = false;
+        setBridgeUi((b) => ({ busy: false, token: null, card: said ? "on" : b.card === "on" ? "on" : null }));
+        if (said) {
+          window.clearTimeout(bridgeOnTimer.current);
+          bridgeOnTimer.current = window.setTimeout(() => setBridgeUi((b) => (b.card === "on" ? { ...b, card: null } : b)), BRIDGE_ON_MS);
+        }
+      }
     };
     const onEnded = (p: Status & { reason: string }) => {
       if (!mine(p)) return;
       const role = roleRef.current;
       setS(IDLE);
+      resetBridge();
       if (p.reason === "call_ended" || role === "watcher") return;
       if (role === "controller" && p.reason === "declined") message.info(`${p.target.name} declined remote control.`);
       else if (role === "controller" && p.reason === "no_answer") message.info(`${p.target.name} ${ENDED_TEXT.no_answer}.`);
@@ -242,17 +303,25 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
     const onClip = (p: { call_id: string; text: string }) => {
       if (mine(p) && roleRef.current === "controller" && typeof p.text === "string") writeClip(p.text);
     };
+    // DBL Remote Help on the controller's PC is too old for copy and paste
+    const onBridgeOld = (p: { call_id: string; store?: boolean }) => {
+      if (!mine(p) || roleRef.current !== "controller") return;
+      window.clearTimeout(bridgeTimer.current);
+      setBridgeUi((b) => ({ ...b, busy: false, card: p.store ? "old-store" : "old-web" }));
+    };
     socket.on("rc:request", onRequest);
     socket.on("rc:status", onStatus);
     socket.on("rc:ended", onEnded);
     socket.on("rc:file", onFile);
     socket.on("rc:clip", onClip);
+    socket.on("rc:bridge-old", onBridgeOld);
     return () => {
       socket.off("rc:request", onRequest);
       socket.off("rc:status", onStatus);
       socket.off("rc:ended", onEnded);
       socket.off("rc:file", onFile);
       socket.off("rc:clip", onClip);
+      socket.off("rc:bridge-old", onBridgeOld);
     };
   }, []);
 
@@ -261,6 +330,7 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
     if (!active) {
       setS(IDLE);
       setTransfers([]);
+      resetBridge();
     }
   }, [active, callId]);
 
@@ -322,6 +392,59 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
     if (callRef.current && text) socket.emit("rc:clip", { call_id: callRef.current, text: text.slice(0, 100000) });
   };
 
+  /* Copy and paste (1.0.8): DBL Remote Help also runs on the controller's PC, with a token of its own, and the
+     two PCs pass what's copied to each other. `quiet`: started by itself (no install card if it doesn't come). */
+  const bridgeOn = (quiet = false) => {
+    const call = callRef.current;
+    if (!call) return;
+    if (!quiet) bridgeClicked.current = true;
+    socket.timeout(8000).emit("rc:bridge", { call_id: call }, (err: unknown, res?: { ok: boolean; token?: string; on?: boolean; message?: string }) => {
+      if (err || !res?.ok || !res.token) {
+        if (!quiet) message.error(res?.message || "Couldn't turn copy and paste on.");
+        return;
+      }
+      if (res.on) return; // it's on already
+      const token = res.token;
+      // opened while the click still counts, so the browser lets it start (the same as for the other PC)
+      launchHelper(helperLinks(token).open);
+      window.clearTimeout(bridgeTimer.current);
+      setBridgeUi((b) => ({ busy: true, token, card: b.card === "on" ? null : b.card }));
+      bridgeTimer.current = window.setTimeout(
+        () => setBridgeUi((b) => ({ ...b, busy: false, card: quiet ? b.card : b.card ?? "install" })),
+        BRIDGE_HINT_MS,
+      );
+    });
+  };
+  const bridgeOff = () => {
+    localStorage.removeItem(BRIDGE_KEY);
+    resetBridge();
+    if (callRef.current) socket.emit("rc:bridge-off", { call_id: callRef.current });
+  };
+  const wakeBridge = () => {
+    if (roleRef.current !== "controller" || s.state !== "live" || !s.clip || s.bridge || bridgeUi.busy || bridgeWoke.current) return;
+    if (localStorage.getItem(BRIDGE_KEY) !== "1") return;
+    bridgeWoke.current = true;
+    bridgeOn(true);
+  };
+  const closeBridgeCard = () => setBridgeUi((b) => ({ ...b, card: null }));
+  const clipReady = (names: string[]) =>
+    new Promise<boolean>((resolve) => {
+      if (!callRef.current || !names.length) return resolve(false);
+      socket.timeout(4000).emit("rc:clip-ready", { call_id: callRef.current, names }, (err: unknown, res?: { ok: boolean }) => resolve(!err && !!res?.ok));
+    });
+  // a person who uses copy and paste gets it by itself in the next session (the button turns it off again)
+  useEffect(() => {
+    if (s.role !== "controller" || s.state !== "live") {
+      bridgeTried.current = false;
+      bridgeWoke.current = false;
+      return;
+    }
+    if (!s.clip || s.bridge || bridgeTried.current || localStorage.getItem(BRIDGE_KEY) !== "1") return;
+    bridgeTried.current = true;
+    bridgeOn(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.role, s.state, s.clip, s.bridge]);
+
   /** One file to the controlled PC: announced, then sent in pieces straight to it (nothing is stored on the server).
       `where`: how it is put on that PC (mode, drop point, and for a paste the batch it is pasted with). */
   const sendOne = (file: File, where: Record<string, unknown>) =>
@@ -366,7 +489,25 @@ export function useRemoteControl(callId: string | null, active: boolean, meId?: 
     if (callRef.current) socket.emit("rc:file-cancel", { call_id: callRef.current, id });
   };
 
-  return { ...s, transfers, request, answer, stop, send, sendClip, sendFiles, cancelFile };
+  return {
+    ...s,
+    transfers,
+    request,
+    answer,
+    stop,
+    send,
+    sendClip,
+    sendFiles,
+    cancelFile,
+    bridgeBusy: bridgeUi.busy,
+    bridgeCard: bridgeUi.card,
+    bridgeToken: bridgeUi.token,
+    bridgeOn: () => bridgeOn(false),
+    bridgeOff,
+    wakeBridge,
+    closeBridgeCard,
+    clipReady,
+  };
 }
 
 /* ── The controlled person: allow / deny, then open the helper ── */
@@ -604,6 +745,9 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
   const { text, action, limited } = remoteChipNote(rc);
   const picker = useRef<HTMLInputElement | null>(null);
   const canSend = rc.role === "controller" && rc.state === "live" && rc.files && !rc.secure;
+  const canClip = rc.role === "controller" && rc.state === "live" && rc.clip && !rc.secure;
+  // the controlled person knows: what they copy can be pasted on the controller's PC, and the other way round
+  const clipShared = rc.role === "target" && rc.state === "live" && rc.bridge;
   return createPortal(
     <AnimatePresence>
       {text && (
@@ -624,6 +768,32 @@ export const RemoteChip: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
             >
               No admin rights
             </span>
+          )}
+          {clipShared && (
+            <span
+              className="rc-chip-tag is-clip"
+              title={`Copy and paste is on: what you copy on this PC can be pasted on ${rc.controller}'s PC, and what they copy can be pasted here.`}
+            >
+              Copy &amp; paste
+            </span>
+          )}
+          {canClip && (
+            <button
+              type="button"
+              className={`rc-chip-icon rc-clip-switch${rc.bridge ? " is-on" : rc.bridgeBusy ? " is-busy" : ""}`}
+              onClick={rc.bridge ? rc.bridgeOff : rc.bridgeOn}
+              aria-pressed={rc.bridge}
+              aria-label={rc.bridge ? "Turn copy and paste off" : "Turn copy and paste on"}
+              title={
+                rc.bridge
+                  ? `Copy and paste is on: copy on your PC or ${rc.target}'s, paste on the other (files, folders and text). Click to turn it off.`
+                  : rc.bridgeBusy
+                    ? "Opening DBL Remote Help on your PC…"
+                    : `Copy and paste between your PC and ${rc.target}'s PC, like on one PC`
+              }
+            >
+              <ClipboardCopy size={15} />
+            </button>
           )}
           {canSend && (
             <>
@@ -693,7 +863,12 @@ const fileLine = (f: RcFile, role: Role) => {
     case "checking":
       return { where, status: "Checking for viruses…", pct: 100, tone: "" };
     case "done":
-      return { where, status: toPc ? placed(f, role) : role === "controller" ? "Downloaded" : "Sent", pct: 100, tone: f.note ? "is-note" : "is-done" };
+      return {
+        where,
+        status: toPc ? placed(f, role) : f.clip ? "Pasted" : role === "controller" ? "Downloaded" : "Sent",
+        pct: 100,
+        tone: f.note ? "is-note" : "is-done",
+      };
     case "blocked":
       return { where, status: f.note || "Blocked: a virus was found", pct: 100, tone: "is-bad" };
     default:
@@ -701,8 +876,92 @@ const fileLine = (f: RcFile, role: Role) => {
   }
 };
 
+/* The controller's card about copy and paste: just above the chip, with the files */
+const BridgeCardView: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
+  const kind = rc.bridgeCard;
+  if (!kind) return null;
+  const links = rc.bridgeToken ? helperLinks(rc.bridgeToken) : null;
+  const open = (
+    <button type="button" className="rc-bridge-btn is-primary" onClick={rc.bridgeOn} disabled={rc.bridgeBusy}>
+      {rc.bridgeBusy ? <span className="rc-bridge-spin" aria-hidden="true" /> : <MousePointer2 size={14} />}
+      {rc.bridgeBusy ? "Opening…" : "Open DBL Remote Help"}
+    </button>
+  );
+  const store = storeLink && (
+    <a
+      className="rc-bridge-btn"
+      href={storeLink}
+      onClick={(e) => {
+        e.preventDefault();
+        launchHelper(storeLink);
+      }}
+    >
+      <Store size={14} /> Microsoft Store
+    </a>
+  );
+  const text: Record<Exclude<BridgeCard, null>, { title: string; body: string }> = {
+    on: { title: "Copy and paste is on", body: `Copy on your PC or ${rc.target}'s and paste on the other: files, folders and text.` },
+    install: {
+      title: "Copy and paste needs DBL Remote Help on your PC too",
+      body: "Install it once; after that it opens by itself. If your browser asks, click Open.",
+    },
+    "old-store": { title: "Update DBL Remote Help on your PC", body: "Copy and paste needs the newest version. Update it in Microsoft Store, then click Open." },
+    "old-web": { title: "DBL Remote Help on your PC is updating", body: "It updates itself now. Turn copy and paste on again in a minute." },
+  };
+  return (
+    <motion.div
+      key="rc-bridge"
+      layout
+      className={`rc-bridge${kind === "on" ? " is-on" : ""}`}
+      role="status"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 8 }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
+    >
+      <span className="rc-file-icon" aria-hidden="true">
+        {kind === "on" ? <CircleCheck size={15} /> : <ClipboardCopy size={14} />}
+      </span>
+      <span className="rc-bridge-text">
+        <b>{text[kind].title}</b>
+        <small>{text[kind].body}</small>
+        {kind !== "on" && (
+          <span className="rc-bridge-actions">
+            {kind === "install" && (
+              <>
+                {open}
+                {store}
+                {links && (
+                  <a className="rc-bridge-btn" href={links.setup} target="_blank" rel="noopener noreferrer">
+                    <Download size={14} /> Installer
+                  </a>
+                )}
+              </>
+            )}
+            {kind === "old-store" && (
+              <>
+                {store}
+                {open}
+              </>
+            )}
+            {kind === "old-web" && (
+              <button type="button" className="rc-bridge-btn is-primary" onClick={rc.bridgeOn} disabled={rc.bridgeBusy}>
+                <RefreshCw size={14} /> Try again
+              </button>
+            )}
+          </span>
+        )}
+      </span>
+      <button type="button" className="rc-file-btn" onClick={rc.closeBridgeCard} aria-label="Close">
+        <X size={14} />
+      </button>
+    </motion.div>
+  );
+};
+
 export const RemoteFiles: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
-  const show = rc.transfers.length > 0 && (rc.role === "controller" || rc.role === "target");
+  const card = rc.role === "controller" && rc.state === "live" && !!rc.bridgeCard;
+  const show = (rc.transfers.length > 0 && (rc.role === "controller" || rc.role === "target")) || card;
   return createPortal(
     <AnimatePresence>
       {show && (
@@ -717,7 +976,7 @@ export const RemoteFiles: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
                 title={f.state === "done" && f.dir === "to_pc" ? `${f.name}: ${placedLong(f)} on ${rc.role === "controller" ? `${f.to}'s PC` : "this PC"}` : f.name}
               >
                 <span className="rc-file-icon" aria-hidden="true">
-                  {f.dir === "to_pc" ? <ArrowUpFromLine size={14} /> : <ArrowDownToLine size={14} />}
+                  {f.clip ? <ClipboardPaste size={14} /> : f.dir === "to_pc" ? <ArrowUpFromLine size={14} /> : <ArrowDownToLine size={14} />}
                 </span>
                 <span className="rc-file-text">
                   <b title={f.name}>{f.name}</b>
@@ -744,6 +1003,7 @@ export const RemoteFiles: React.FC<{ rc: RemoteControl }> = ({ rc }) => {
               </div>
             );
           })}
+          <AnimatePresence>{card && <BridgeCardView key="rc-bridge" rc={rc} />}</AnimatePresence>
         </motion.div>
       )}
     </AnimatePresence>,
@@ -796,15 +1056,16 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
   // page (the paste event just after the key). Copied text goes over first, then the Ctrl+V itself; copied
   // files go to that PC and DBL Remote Help pastes them there once they're in (the V stays here).
   const keys = useRef(Promise.resolve());
-  const pasteWait = useRef<((how: "files" | "text" | "late") => void) | null>(null);
+  const pasteWait = useRef<((how: "files" | "keys" | "late") => void) | null>(null);
+  const pasteLate = useRef(0);
   const keepV = useRef(false); // this V was a file paste: its key isn't sent
   const readClip = () =>
     Promise.race([navigator.clipboard?.readText?.() ?? Promise.resolve(""), new Promise<string>((r) => window.setTimeout(() => r(""), 600))]).catch(() => "");
   const sendKey = (code: string, down: boolean, paste = false) => {
     if (paste) {
-      const decided = new Promise<"files" | "text" | "late">((resolve) => {
+      const decided = new Promise<"files" | "keys" | "late">((resolve) => {
         pasteWait.current = resolve;
-        window.setTimeout(() => resolve("late"), 400); // no paste event came (another browser): as before
+        pasteLate.current = window.setTimeout(() => resolve("late"), 400); // no paste event came (another browser): as before
       });
       keys.current = keys.current.then(async () => {
         const how = await decided;
@@ -832,17 +1093,28 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
     const decide = pasteWait.current;
     if (!decide) return;
     pasteWait.current = null;
+    window.clearTimeout(pasteLate.current); // the paste came: what it holds decides, however long that takes
     e.preventDefault();
     e.stopPropagation();
     // copied text wins (Excel and Word also put a picture of the copied part on the clipboard)
     const text = e.clipboardData?.getData("text/plain") || "";
     const list = Array.from(e.clipboardData?.files || []);
     if (!text && list.length && rc.files) {
+      if (rc.bridge) {
+        // copy and paste is on: the copied files (and folders) are on that PC's clipboard already, or are a
+        // moment away; then only the keys go, and its own paste takes them. Copied before it was on: sent.
+        void rc.clipReady(list.map((f) => f.name)).then((ready) => {
+          if (ready) return decide("keys");
+          rc.sendFiles(list, { mode: "paste" });
+          decide("files");
+        });
+        return;
+      }
       rc.sendFiles(list, { mode: "paste" });
       return decide("files");
     }
     if (text && rc.files) rc.sendClip(text);
-    decide("text");
+    decide("keys");
   };
 
   // where the picture sits inside the video element (letterboxed: object-fit contain)
@@ -898,6 +1170,7 @@ export const RemoteSurface: React.FC<{ rc: RemoteControl; video?: string }> = ({
         e.stopPropagation(); // not a drag of the call window
         e.preventDefault();
         ref.current?.focus();
+        rc.wakeBridge();
         const p = toScreen(e.clientX, e.clientY);
         const b = BUTTON[e.button];
         if (!p || !p.inside || !b) return;
