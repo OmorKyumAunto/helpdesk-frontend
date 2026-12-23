@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../common/utils/safeHtml";
 import { Modal, Tag, Typography, Space, Divider, Row, Col, Card } from "antd";
 import { Announcement } from "../types/announcementTypes";
 import {
@@ -200,7 +201,7 @@ const ViewAnnouncementModal: React.FC<Props> = ({ visible, announcement, onClose
                 color: "#333",
                 minHeight: 60
               }}
-              dangerouslySetInnerHTML={{ __html: announcement.description }}
+              dangerouslySetInnerHTML={{ __html: safeHtml(announcement.description) }}
             />
           </div>
 

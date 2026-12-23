@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../common/utils/safeHtml";
 import React, { useEffect, useState } from "react";
 import {
   Card,
@@ -702,7 +703,7 @@ const RaiseTicketList: React.FC = () => {
                               whiteSpace: "pre-wrap",
                             }}
                             dangerouslySetInnerHTML={{
-                              __html: ticket.description,
+                              __html: safeHtml(ticket.description),
                             }}
                           />
                         </Descriptions.Item>

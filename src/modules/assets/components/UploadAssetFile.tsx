@@ -63,7 +63,7 @@ const UploadAssetFile = () => {
               beforeUpload={() => false}
               maxCount={1}
               listType="picture"
-              //   accept=""
+              accept=".xlsx,.xls,.csv"
               showUploadList={{ showRemoveIcon: true }}
             >
               <Button style={{ width: "100%" }} icon={<PlusOutlined />}>

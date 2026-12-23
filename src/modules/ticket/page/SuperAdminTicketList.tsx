@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../common/utils/safeHtml";
 import { DeleteOutlined, SearchOutlined } from "@ant-design/icons";
 import {
   Button,
@@ -762,7 +763,7 @@ const SuperAdminTicketList = ({
                               whiteSpace: "pre-wrap",
                             }}
                             dangerouslySetInnerHTML={{
-                              __html: ticket.description,
+                              __html: safeHtml(ticket.description),
                             }}
                           />
                         </Descriptions.Item>

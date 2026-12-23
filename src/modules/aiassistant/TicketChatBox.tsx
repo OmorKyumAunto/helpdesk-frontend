@@ -531,7 +531,7 @@ export default function TicketChatBox({
         fd.append("category_id", String(categoryId));
         fd.append("priority", priority);
         fd.append("subject", subject.trim());
-        fd.append("description", `<p>${descriptionText.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`);
+        fd.append("description", `<p>${descriptionText.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`);
 
         await createTicket(fd as any).unwrap();
         await resetAll();

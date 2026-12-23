@@ -23,6 +23,7 @@
     "apexcharts": "^3.52.0",
     "axios": "^1.7.9",
     "dayjs": "^1.11.13",
+    "dompurify": "^3.5.2",
     "exceljs": "^4.4.0",
     "file-saver": "^2.0.5",
     "firebase": "^12.7.0",

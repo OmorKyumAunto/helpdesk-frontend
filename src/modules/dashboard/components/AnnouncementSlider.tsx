@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Card, Typography, Spin, Modal, Tag } from "antd";
 import { NotificationOutlined, ClockCircleOutlined, CalendarOutlined } from "@ant-design/icons";
 import { useGetDashboardAnnouncementsQuery } from "../../announcements/api/announcementEndPoint";
+import { safeHtml, htmlToText } from "../../../common/utils/safeHtml";
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -11,12 +12,9 @@ const capitalizeFirstLetter = (text: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-// Utility to strip HTML tags for preview
-const stripHtml = (html: string) => {
-  const tmp = document.createElement("div");
-  tmp.innerHTML = html;
-  return tmp.textContent || tmp.innerText || "";
-};
+// Utility to strip HTML tags for preview (read in a parsed document: a detached element would still load
+// pictures and run their handlers)
+const stripHtml = (html: string) => htmlToText(html);
 
 const AnnouncementCardWeb = ({
   announcement,
@@ -502,7 +500,7 @@ const AnnouncementsVerticalList = ({ compact = false }: { compact?: boolean }) =
               color: "#262626",
               minHeight: 60
             }}
-            dangerouslySetInnerHTML={{ __html: selectedAnnouncement?.description || "" }}
+            dangerouslySetInnerHTML={{ __html: safeHtml(selectedAnnouncement?.description) }}
           />
 
           {/* Footer */}

@@ -1,3 +1,4 @@
+import { safeHtml } from "../../../common/utils/safeHtml";
 import React, { useEffect, useState } from "react";
 import CountdownTimer from "../components/Countdown"
 import { Grid, Tooltip } from "antd";
@@ -800,7 +801,7 @@ const AdminSolvedTicketList = ({
                               whiteSpace: "pre-wrap",
                             }}
                             dangerouslySetInnerHTML={{
-                              __html: ticket.description,
+                              __html: safeHtml(ticket.description),
                             }}
                           />
                         </Descriptions.Item>
