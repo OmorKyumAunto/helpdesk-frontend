@@ -15,6 +15,7 @@ const CreateLocation = () => {
   const { data: { data: profile } = {} } = useGetMeQuery();
   const { data: complexData, isLoading: complexIsLoading } = useGetActiveComplexesQuery({
     status: "active",
+    limit: 1000, // the server gives 50 when no limit is sent
   });
 
   const { data: UnitsuperAdminData, isLoading: superAdminIsLoading } = useGetActiveComplexesforUnitSuperAdminQuery({
@@ -73,7 +74,11 @@ const CreateLocation = () => {
                       : complexData?.data
                     )?.map((unit: any) => ({
                       value: unit.id,
-                      label: unit.name,
+                      // the Super Admin picks from every unit, and some names repeat
+                      label:
+                        profile?.role_id === 1 && unit.unit_name
+                          ? `${unit.name} (${unit.unit_name})`
+                          : unit.name,
                     }))}
                     allowClear
                   />

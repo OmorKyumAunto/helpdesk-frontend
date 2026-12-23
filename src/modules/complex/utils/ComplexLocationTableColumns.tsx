@@ -2,7 +2,8 @@ import { Button, Popconfirm, Space, Switch } from "antd";
 import { TableProps } from "antd/lib";
 import { IComplex } from "../types/complexTypes";
 import { DeleteOutlined, EditOutlined } from "@ant-design/icons";
-import { useDispatch } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
+import { RootState } from "../../../app/store/store";
 import { setCommonModal } from "../../../app/slice/modalSlice";
 import {
   useDeleteComplexLocationMutation,
@@ -15,6 +16,7 @@ export const ComplexLocationTableColumns = (): TableProps<IComplexLocation>["col
   const [deleteComplex] = useDeleteComplexLocationMutation();
   const [updateStatus] = useUpdateComplexLocationStatusMutation();
   const dispatch = useDispatch();
+  const { roleId } = useSelector((state: RootState) => state.userSlice);
   const confirm = (id: number) => {
     if (id) {
       deleteComplex(id);
@@ -25,6 +27,10 @@ export const ComplexLocationTableColumns = (): TableProps<IComplexLocation>["col
       title: "Serial No",
       render: (_, __, index) => index + 1,
     },
+    // the Super Admin's list holds the locations of every unit
+    ...(roleId === 1
+      ? [{ title: "Unit Name", dataIndex: "unit_name", key: "unit_name" }]
+      : []),
     {
       title: "Complex Name",
       dataIndex: "building_name",

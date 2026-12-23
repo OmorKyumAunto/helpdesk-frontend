@@ -68,9 +68,10 @@ const ComplexList = () => {
               <Input
                 style={{ width: "180px" }}
                 prefix={<SearchOutlined />}
-                onChange={(e) =>
-                  setFilter({ ...filter, key: e.target.value, offset: 0 })
-                }
+                onChange={(e) => {
+                  setSearchParams({ page: "1", pageSize });
+                  setFilter({ ...filter, key: e.target.value, offset: 0 });
+                }}
                 placeholder="Search..."
               />
             </div>
@@ -81,6 +82,7 @@ const ComplexList = () => {
               showSearch
               optionFilterProp="children"
               onChange={(e) => {
+                setSearchParams({ page: "1", pageSize });
                 setFilter({ ...filter, unit_id: e, offset: 0 });
               }}
               filterOption={(
@@ -122,7 +124,7 @@ const ComplexList = () => {
               scroll={{ x: true }}
               pagination={{
                 ...generatePagination(
-                  Number(data?.total),
+                  Number(data?.count || 0),
                   setPagination,
                   pagination
                 ),
@@ -130,7 +132,7 @@ const ComplexList = () => {
                 showSizeChanger: true,
                 defaultPageSize: 50,
                 pageSizeOptions: ["50", "100", "200", "300", "500", "1000"],
-                total: data ? Number(data?.total) : 0,
+                total: Number(data?.count || 0),
                 showTotal: (total) => `Total ${total} `,
               }}
               onChange={(pagination) => {
