@@ -311,6 +311,25 @@ export const tuneOpus = (desc: RTCSessionDescriptionInit, kbps = VOICE_KBPS): RT
   return { type: desc.type, sdp };
 };
 
+/** How a connection's network path is doing. "failed" is looked at first: about 15 seconds after losing the path,
+    Chrome and Edge say connectionState "failed" while iceConnectionState stays "disconnected" for good. */
+export const pathState = (pc: RTCPeerConnection): "connected" | "lost" | "failed" | "waiting" => {
+  const conn = pc.connectionState; // (older browsers have only the ICE state)
+  const ice = pc.iceConnectionState;
+  if (conn === "failed" || ice === "failed") return "failed";
+  if (conn === "connected" || ice === "connected" || ice === "completed") return "connected";
+  if (conn === "disconnected" || ice === "disconnected") return "lost";
+  return "waiting";
+};
+
+/** A lost path is looked for again every 6 seconds, for a minute. Then a 1:1 call says so and ends; a group call
+    marks that person "Can't connect", goes on with the others and tries again now and then. */
+export const REPAIR_EVERY_MS = 6000;
+export const REPAIR_FOR_MS = 60000;
+export const REPAIR_SLOW_MS = 20000;
+/** Two offers never follow each other closer than this: the second would cross with the first one's answer. */
+export const OFFER_GAP_MS = 3000;
+
 /** What a connection attempt saw, for the server log: kinds and counts of network paths, no addresses. */
 export const connectionReport = async (pc: RTCPeerConnection) => {
   const local: Record<string, number> = { host: 0, srflx: 0, prflx: 0, relay: 0 };

@@ -30,6 +30,10 @@ import {
   DeviceKind,
   FALLBACK_ICE,
   GROUP_VOICE_KBPS,
+  OFFER_GAP_MS,
+  REPAIR_EVERY_MS,
+  REPAIR_FOR_MS,
+  REPAIR_SLOW_MS,
   audioSender,
   micDeviceOf,
   playThrough,
@@ -55,6 +59,7 @@ import {
   isSilentMicrophone,
   micProblemText,
   noSpeaker,
+  pathState,
   preferVoiceCodecs,
   releaseMicrophone,
   steadyPlayout,
@@ -88,7 +93,7 @@ export type GroupRoom = {
 };
 
 type Phase = "idle" | "incoming" | "joining" | "active" | "ended";
-type Link = "connecting" | "connected" | "failed";
+type Link = "connecting" | "connected" | "reconnecting" | "failed";
 
 type GroupState = {
   phase: Phase;
@@ -160,8 +165,17 @@ type JoinReply = {
   ringing?: number;
 };
 
-// offerer: this side made the offer (it is the one that retries); timers: retry / give-up
-type Peer = { pc: RTCPeerConnection; pending: RTCIceCandidateInit[]; audio: HTMLAudioElement; offerer: boolean; timers: number[] };
+type Peer = {
+  pc: RTCPeerConnection;
+  pending: RTCIceCandidateInit[];
+  audio: HTMLAudioElement;
+  offerer: boolean; // this side made the offer: only it offers again, so the two never offer at once
+  offeredAt: number; // when my last offer to them went out (see OFFER_GAP_MS)
+  up: boolean; // this connection has worked
+  lostAt: number; // since when new network paths to them have been looked for (0: they aren't)
+  backAt: number; // when they last said they are back (gcall:peer-resumed)
+  timers: number[]; // retries / give-up
+};
 
 const IDLE: GroupState = { phase: "idle", room: null, me: null, links: {}, joinedAt: null, muted: false, ringing: 0, notice: null, camera: false, remoteCams: {}, screen: false, remoteScreens: {}, expanded: false, view: "pill" };
 
@@ -298,30 +312,15 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     audio.setAttribute("playsinline", "");
     audioBox.current?.appendChild(audio);
     void playThrough(audio, preferredDevice("audiooutput"));
-    const peer: Peer = { pc, pending: [], audio, offerer: false, timers: [] };
+    const peer: Peer = { pc, pending: [], audio, offerer: false, offeredAt: 0, up: false, lostAt: 0, backAt: 0, timers: [] };
     peers.current.set(id, peer);
-    // not connected after a while: the side that offered tries new network paths once, then "Can't connect"
-    const connected = () => pc.connectionState === "connected" || pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed";
+    // not connected after a while: the side that offered tries new network paths, then "Can't connect"
     peer.timers.push(
-      window.setTimeout(async () => {
-        if (peers.current.get(id) !== peer || connected() || !peer.offerer || pc.signalingState !== "stable") return;
-        try {
-          const offer = await pc.createOffer({ iceRestart: true });
-          await pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
-          signal(id, { type: "offer", sdp: pc.localDescription });
-        } catch {
-          // the give-up timer marks it
-        }
-      }, 12000),
-      window.setTimeout(async () => {
-        if (peers.current.get(id) !== peer || connected()) return;
+      window.setTimeout(() => void offerAgain(id), 12000),
+      window.setTimeout(() => {
+        if (peers.current.get(id) !== peer || peer.up) return;
         setLink(id, "failed");
-        try {
-          const report = await connectionReport(pc);
-          socket.emit("call:diag", { call_id: callIdRef.current, reason: "group-person", role: peer.offerer ? "offerer" : "answerer", ...report });
-        } catch {
-          // best effort
-        }
+        void reportLink(peer, "group-person");
       }, 30000),
     );
 
@@ -345,24 +344,98 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     const onState = () => {
       if (peers.current.get(id) !== peer) return;
-      const conn = pc.connectionState;
-      const ice = pc.iceConnectionState;
-      if (conn === "connected" || ice === "connected" || ice === "completed") {
+      const path = pathState(pc);
+      if (path === "connected") {
+        if (peer.lostAt) void reportLink(peer, `path-back ${Math.round((Date.now() - peer.lostAt) / 1000)}s`);
+        peer.up = true;
+        peer.lostAt = 0;
         if (stateRef.current.links[id] !== "connected") {
           signal(id, mediaInfo()); // tell them whether my camera (or a shared screen) is on
           if (screenRef.current) void tuneScreenSender(videoTransceiver(pc)?.sender, true);
           else void tuneVideoSender(videoTransceiver(pc)?.sender, true);
         }
         setLink(id, "connected");
+      } else if (path === "failed") {
+        repairLink(id);
+      } else if (path === "lost" && !peer.lostAt) {
+        setLink(id, peer.up ? "reconnecting" : "connecting");
+        if (Date.now() - peer.backAt < 20000) void offerAgain(id); // they came back on another network a moment ago
       }
-      else if (conn === "failed" || ice === "failed") setLink(id, "failed");
-      else if (conn === "disconnected" || ice === "disconnected") setLink(id, "connecting");
     };
     pc.onconnectionstatechange = onState;
     pc.oniceconnectionstatechange = onState;
     stream.getAudioTracks().forEach((track) => pc.addTrack(track, stream));
     setLink(id, "connecting");
     return peer;
+  };
+
+  /** Tells the server what the connection to one person saw (kinds and counts of network paths, no addresses), for its log. */
+  const reportLink = async (peer: Peer, reason: string) => {
+    try {
+      socket.emit("call:diag", { call_id: callIdRef.current, reason, role: peer.offerer ? "offerer" : "answerer", ...(await connectionReport(peer.pc)) });
+    } catch {
+      // best effort
+    }
+  };
+
+  /** Offers new network paths to someone I made the first offer to. [always]: also when the old path still looks fine. */
+  const offerAgain = async (id: number, always = false) => {
+    const peer = peers.current.get(id);
+    if (!peer || !peer.offerer || (!always && pathState(peer.pc) === "connected")) return;
+    const wait = peer.offeredAt + OFFER_GAP_MS - Date.now();
+    if (wait > 0) {
+      // one is on its way already; if nobody answers it, the next goes out then
+      peer.timers.push(window.setTimeout(() => peers.current.get(id) === peer && peer.pc.signalingState === "have-local-offer" && void offerAgain(id, always), wait + 50));
+      return;
+    }
+    // ("have-local-offer": an earlier offer got no answer, it may have been lost while the server connection was down)
+    if (peer.pc.signalingState !== "stable" && peer.pc.signalingState !== "have-local-offer") return;
+    peer.offeredAt = Date.now();
+    try {
+      const offer = await peer.pc.createOffer({ iceRestart: true });
+      await peer.pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
+      signal(id, { type: "offer", sdp: peer.pc.localDescription });
+    } catch {
+      // the next try follows (see repairLink)
+    }
+  };
+
+  const askedRef = useRef(0);
+  /** Asks the people who made the first offer to me for new network paths (they get gcall:peer-resumed). */
+  const askForOffers = () => {
+    if (!callIdRef.current || Date.now() - askedRef.current < OFFER_GAP_MS) return;
+    askedRef.current = Date.now();
+    socket.emit("gcall:resume", { call_id: callIdRef.current });
+  };
+
+  /**
+   * The network path to one person failed (they or I changed networks, or a weak moment). The call goes on with
+   * the others while new paths to this person are looked for again and again; after a minute they are marked
+   * "Can't connect" and it goes on more slowly.
+   */
+  const repairLink = (id: number) => {
+    const peer = peers.current.get(id);
+    if (!peer || peer.lostAt) return;
+    const since = Date.now();
+    peer.lostAt = since;
+    if (peer.up) setLink(id, "reconnecting"); // (a connection that never worked is marked by its own timer)
+    void reportLink(peer, "path-lost");
+    let told = !peer.up;
+    const look = () => {
+      if (peers.current.get(id) !== peer || peer.lostAt !== since) return;
+      const late = Date.now() - since >= REPAIR_FOR_MS;
+      if (late && !told) {
+        told = true;
+        setLink(id, "failed");
+        void reportLink(peer, "group-person");
+      }
+      if (socket.connected) {
+        if (peer.offerer) void offerAgain(id);
+        else askForOffers();
+      }
+      peer.timers.push(window.setTimeout(look, late ? REPAIR_SLOW_MS : REPAIR_EVERY_MS));
+    };
+    look();
   };
 
   const flush = async (peer: Peer) => {
@@ -382,6 +455,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const out = outgoingVideo();
     if (out) await video.sender.replaceTrack(out);
     preferVoiceCodecs(peer.pc);
+    peer.offeredAt = Date.now();
     const offer = await peer.pc.createOffer();
     await peer.pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
     signal(member.id, { type: "offer", sdp: peer.pc.localDescription });
@@ -912,7 +986,7 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           signal(from, { type: "answer", sdp: peer.pc.localDescription });
         } else if (data.type === "answer" && data.sdp) {
           const peer = peers.current.get(from);
-          if (!peer) return;
+          if (!peer || peer.pc.signalingState !== "have-local-offer") return; // late: the offer it belongs to is settled
           await peer.pc.setRemoteDescription(data.sdp);
           await flush(peer);
         } else if (data.type === "ice" && data.candidate) {
@@ -922,7 +996,8 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           else peer.pending.push(data.candidate);
         }
       } catch {
-        setLink(from, "failed");
+        // on a connection that has worked this was one try for a new network path: the next one follows
+        if (!peers.current.get(from)?.up) setLink(from, "failed");
       }
     };
 
@@ -931,23 +1006,6 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const s = stateRef.current;
       const base = p.reason === "removed" && p.by ? `${p.by} removed you from the call` : ENDED_TEXT[p.reason] || "Call ended";
       cleanup(p.reason !== "no_answer" && s.joinedAt ? `${base} · ${fmtClock(Date.now() - s.joinedAt)}` : base);
-    };
-
-    // a link this side offered lost its audio: try new network paths (only the offerer does, so the two
-    // sides never offer at once)
-    const restartLink = async (id: number) => {
-      const peer = peers.current.get(id);
-      // (an unanswered earlier offer, "have-local-offer", may have been lost while the server connection was down)
-      if (!peer || !peer.offerer || (peer.pc.signalingState !== "stable" && peer.pc.signalingState !== "have-local-offer")) return;
-      if (peer.pc.connectionState === "connected" || peer.pc.iceConnectionState === "connected") return;
-      try {
-        setLink(id, "connecting");
-        const offer = await peer.pc.createOffer({ iceRestart: true });
-        await peer.pc.setLocalDescription(tuneOpus(offer, GROUP_VOICE_KBPS));
-        signal(id, { type: "offer", sdp: peer.pc.localDescription });
-      } catch {
-        setLink(id, "failed");
-      }
     };
 
     const onConnect = () => {
@@ -964,8 +1022,9 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (err || !res?.ok) return cleanup("Connection lost");
         const room = res.room;
         setState((s) => ({ ...s, notice: null, room: room || s.room }));
-        // the links I offered come back from my side; the others restart theirs on gcall:peer-resumed
-        peers.current.forEach((_peer, id) => void restartLink(id));
+        // new network paths in case this device changed networks: the links I offered come back from my side,
+        // the others offer theirs on gcall:peer-resumed
+        peers.current.forEach((_peer, id) => void offerAgain(id, true));
       });
     };
 
@@ -1007,8 +1066,10 @@ export const GroupCallProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     // someone's connection came back: if this side made the offer and the audio is gone, try new paths
     const onPeerResumed = (p: { call_id: string; user_id: number }) => {
-      if (p.call_id !== callIdRef.current) return;
-      void restartLink(p.user_id);
+      const peer = p.call_id === callIdRef.current && peers.current.get(p.user_id);
+      if (!peer) return;
+      peer.backAt = Date.now();
+      void offerAgain(p.user_id);
     };
 
     socket.on("gcall:peer-resumed", onPeerResumed);
@@ -1444,7 +1505,7 @@ const GroupCallCard: React.FC<{
                         <motion.div
                           key={m.id}
                           layout
-                          className={`gcall-row is-${link}`}
+                          className={`gcall-row is-${link === "reconnecting" ? "connecting" : link}`}
                           data-row={m.id}
                           initial={{ opacity: 0, x: -10 }}
                           animate={{ opacity: 1, x: 0 }}
@@ -1479,6 +1540,8 @@ const GroupCallCard: React.FC<{
                               <MicOff size={14} />
                             ) : link === "connecting" ? (
                               "Connecting…"
+                            ) : link === "reconnecting" ? (
+                              "Reconnecting…"
                             ) : link === "failed" ? (
                               "Can't connect"
                             ) : (
@@ -1733,6 +1796,7 @@ const GroupVideoStage: React.FC<{
                 {m.id === room?.host_id && !small && " · Host"}
                 {mine && state.muted && <MicOff size={12} />}
                 {!mine && link === "connecting" && " · connecting…"}
+                {!mine && link === "reconnecting" && " · reconnecting…"}
                 {!mine && link === "failed" && " · can't connect"}
                 {!mine && link === "connected" && <SignalBars level={api.qualities[m.id]} />}
               </span>

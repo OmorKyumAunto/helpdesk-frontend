@@ -25,6 +25,9 @@ import { playCalling, playEndTone, playRingback, playRingtone, preloadCallSounds
 import {
   DeviceChoice,
   DeviceKind,
+  OFFER_GAP_MS,
+  REPAIR_EVERY_MS,
+  REPAIR_FOR_MS,
   addVideoChannel,
   adoptVideoChannel,
   audioSender,
@@ -40,6 +43,7 @@ import {
   micDeviceOf,
   micProblemText,
   noSpeaker,
+  pathState,
   playThrough,
   preferVoiceCodecs,
   preferredDevices,
@@ -147,7 +151,8 @@ const ENDED_TEXT: Record<string, string> = {
   cancelled: "Missed call",
   hangup: "Call ended",
   disconnected: "Call dropped",
-  failed: "Couldn't connect. The network may be blocking calls.",
+  failed: "Couldn't connect. The network may be blocking calls.", // it never connected
+  lost: "Connection lost", // it ran, and its network path didn't come back
 };
 
 const CallContext = createContext<CallApi | null>(null);
@@ -183,7 +188,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const attemptRef = useRef(0); // bumps on every cleanup, so late replies from a finished call are ignored
   const roleRef = useRef<"caller" | "callee" | null>(null);
   const watchRef = useRef<number[]>([]); // "still connecting" retry and give-up timers
-  const recoveringRef = useRef(false); // a failed connection is looking for new network paths
+  const recoveringRef = useRef(0); // since when a failed connection has been looking for new network paths (0: it isn't)
+  const offeredRef = useRef(0); // when my last offer went out (see OFFER_GAP_MS)
   // The server has confirmed this device is in the call (invite or accept answered). Until then a
   // reconnect must not "resume" it: for a call being answered the server would say it has ended.
   const joinedRef = useRef(false);
@@ -309,19 +315,18 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setRemoteStream(remote);
     };
-    // connectionState where supported, the ICE state otherwise (older browsers)
     const onState = () => {
-      const conn = pc.connectionState;
-      const ice = pc.iceConnectionState;
-      if (conn === "connected" || ice === "connected" || ice === "completed") {
+      const path = pathState(pc);
+      if (path === "connected") {
+        if (recoveringRef.current) void reportDiag(`path-back ${Math.round((Date.now() - recoveringRef.current) / 1000)}s`);
         clearWatch();
         const first = stateRef.current.phase === "connecting";
         setState((s) => (s.phase === "connecting" ? { ...s, phase: "active", startedAt: Date.now(), reconnecting: false, notice: null } : { ...s, reconnecting: false }));
         if (first) tellCamera();
         void tuneVideoSender(videoTransceiver(pc)?.sender);
-      } else if (conn === "disconnected" || ice === "disconnected") {
+      } else if (path === "lost") {
         setState((s) => ({ ...s, reconnecting: true }));
-      } else if (conn === "failed" || ice === "failed") {
+      } else if (path === "failed") {
         if (pcRef.current === pc) recover(pc);
       }
     };
@@ -352,30 +357,33 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearWatch = () => {
     watchRef.current.forEach((t) => window.clearTimeout(t));
     watchRef.current = [];
-    recoveringRef.current = false;
+    recoveringRef.current = 0;
   };
 
   /**
    * The connection failed. Often that is only a network change on one side (a phone moving between
-   * Wi-Fi and mobile data, a weak signal for a moment), so look for new network paths for a while
-   * instead of hanging up at once. Only the caller can offer new paths: as the caller this restarts ICE;
+   * Wi-Fi and mobile data, a weak signal for a moment), so look for new network paths again and again for a
+   * while instead of hanging up at once. Only the caller can offer new paths: as the caller this restarts ICE;
    * as the callee it tells the server it is back (call:resume) and the caller restarts on call:peer-resumed.
    */
   const recover = (pc: RTCPeerConnection) => {
     if (recoveringRef.current) return;
-    recoveringRef.current = true;
+    const since = Date.now();
+    recoveringRef.current = since;
     const attempt = attemptRef.current;
     setState((s) => ({ ...s, reconnecting: true }));
-    if (roleRef.current === "caller") void restartIce();
-    else if (callIdRef.current) socket.emit("call:resume", { call_id: callIdRef.current });
-    watchRef.current.push(
-      window.setTimeout(() => {
-        recoveringRef.current = false;
-        if (attempt !== attemptRef.current || pcRef.current !== pc) return;
-        const ok = pc.connectionState === "connected" || pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed";
-        if (!ok) void giveUp("failed");
-      }, 30000),
-    );
+    void reportDiag("path-lost");
+    const look = () => {
+      if (attempt !== attemptRef.current || pcRef.current !== pc || recoveringRef.current !== since) return;
+      if (Date.now() - since >= REPAIR_FOR_MS) return void giveUp("failed");
+      // (without the server nothing gets across; the call goes on from there when it's back, see onConnect)
+      if (socket.connected) {
+        if (roleRef.current === "caller") void restartIce();
+        else if (callIdRef.current) socket.emit("call:resume", { call_id: callIdRef.current });
+      }
+      watchRef.current.push(window.setTimeout(look, REPAIR_EVERY_MS));
+    };
+    look();
   };
 
   /** Tells the server what the attempt saw (kinds and counts of network paths, no addresses), for its log. */
@@ -394,16 +402,32 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const attempt = attemptRef.current;
     await reportDiag(reason);
     if (attempt !== attemptRef.current) return;
-    if (callIdRef.current) socket.emit("call:end", { call_id: callIdRef.current, reason: "failed" });
-    cleanup("Couldn't connect. The network may be blocking calls.");
+    const s = stateRef.current;
+    const ran = s.phase === "active"; // (a call that ran stays in the chat with its time, not as "Couldn't connect")
+    if (callIdRef.current) socket.emit("call:end", { call_id: callIdRef.current, reason: ran ? "lost" : "failed" });
+    cleanup(ran && s.startedAt ? `${ENDED_TEXT.lost} · ${fmtClock(Date.now() - s.startedAt)}` : ENDED_TEXT.failed);
+  };
+
+  /** The network path is still gone (what the server says about their connection doesn't change that). */
+  const stillLost = () => {
+    const path = pcRef.current && pathState(pcRef.current);
+    return path === "lost" || path === "failed";
   };
 
   /** New network paths on the same call (the caller offers again; the other side answers as usual). */
   const restartIce = async () => {
     const pc = pcRef.current;
+    if (!pc || roleRef.current !== "caller") return;
+    const wait = offeredRef.current + OFFER_GAP_MS - Date.now();
+    if (wait > 0) {
+      // one is on its way already; if nobody answers it, the next goes out then
+      watchRef.current.push(window.setTimeout(() => pcRef.current === pc && pc.signalingState === "have-local-offer" && void restartIce(), wait + 50));
+      return;
+    }
     // "have-local-offer": an earlier offer got no answer (it was sent while the server connection was
     // down and the server dropped it), so offer again rather than wait for it forever
-    if (!pc || roleRef.current !== "caller" || (pc.signalingState !== "stable" && pc.signalingState !== "have-local-offer")) return;
+    if (pc.signalingState !== "stable" && pc.signalingState !== "have-local-offer") return;
+    offeredRef.current = Date.now();
     try {
       const offer = await pc.createOffer({ iceRestart: true });
       await pc.setLocalDescription(tuneOpus(offer));
@@ -821,6 +845,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const iceServers = await getIceServers();
         if (attempt !== attemptRef.current || !localRef.current) return; // hung up meanwhile
         const pc = await createPeer(iceServers, localRef.current, "caller");
+        offeredRef.current = Date.now();
         preferVoiceCodecs(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(tuneOpus(offer));
@@ -855,6 +880,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           await pc.setLocalDescription(tuneOpus(answer));
           signal({ type: "answer", sdp: pc.localDescription });
         } else if (data.type === "answer" && data.sdp) {
+          if (pc.signalingState !== "have-local-offer") return; // late: the offer it belongs to is settled
           await pc.setRemoteDescription(data.sdp);
           await flushIce();
         } else if (data.type === "ice" && data.candidate) {
@@ -862,6 +888,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           else pendingIce.current.push(data.candidate);
         }
       } catch {
+        // in a running call this was one try for a new network path: the next one follows (see recover)
+        if (p.call_id !== callIdRef.current || stateRef.current.phase === "active") return;
         socket.emit("call:end", { call_id: p.call_id });
         cleanup("Couldn't connect the call.");
       }
@@ -870,7 +898,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const onEnded = (p: { call_id: string; reason: string }) => {
       if (p.call_id !== callIdRef.current) return;
       const s = stateRef.current;
-      const base = ENDED_TEXT[p.reason] || "Call ended";
+      const base = ENDED_TEXT[p.reason === "failed" && s.phase === "active" ? "lost" : p.reason] || "Call ended";
       cleanup(s.phase === "active" && s.startedAt ? `${base} · ${fmtClock(Date.now() - s.startedAt)}` : base);
     };
 
@@ -911,7 +939,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       socket.timeout(8000).emit("call:resume", { call_id: callId }, (err: unknown, res?: { ok: boolean }) => {
         if (attempt !== attemptRef.current) return;
         if (err || !res?.ok) return cleanup("Call dropped");
-        setState((s) => ({ ...s, reconnecting: false }));
+        setState((s) => ({ ...s, reconnecting: stillLost() }));
         void restartIce(); // new network paths in case this device changed networks
         tellCamera();
       });
@@ -923,7 +951,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const onPeerResumed = (p: { call_id: string }) => {
       if (p.call_id !== callIdRef.current) return;
-      setState((s) => ({ ...s, reconnecting: false }));
+      setState((s) => ({ ...s, reconnecting: stillLost() }));
       void restartIce(); // only the caller offers again; the other side answers as usual
       tellCamera();
     };
