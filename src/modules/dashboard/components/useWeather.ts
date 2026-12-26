@@ -48,15 +48,65 @@ const parse = (data: any): Weather => {
   };
 };
 
+type Place = { lat: number; lon: number };
+
+// The browser asks for the location once, the first time. "Allow this time", a closed question and some browser
+// settings are forgotten when the browser closes, and asking again on each visit is a nuisance for a weather line.
+const ASKED_KEY = "weather_location_asked";
+const PLACE_KEY = "weather_place";
+
+const read = (key: string) => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null; // storage blocked
+  }
+};
+const write = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** True when the location may be read: already allowed, or never asked in this browser. */
+const mayLocate = async () => {
+  let permission = "prompt";
+  try {
+    permission = (await navigator.permissions.query({ name: "geolocation" })).state;
+  } catch {
+    /* an older browser cannot tell: treat it as "would ask" */
+  }
+  if (permission === "granted") return true;
+  if (permission === "denied") {
+    write(PLACE_KEY, ""); // blocked: the saved place goes too
+    return false;
+  }
+  // cannot remember that it asked (storage blocked) = does not ask
+  return !read(ASKED_KEY) && write(ASKED_KEY, "1");
+};
+
+/** The place from the last time the location was allowed, about 1 km exact. */
+const savedPlace = (): Place | null => {
+  try {
+    const p = JSON.parse(read(PLACE_KEY) || "null");
+    return Number.isFinite(p?.lat) && Number.isFinite(p?.lon) ? { lat: p.lat, lon: p.lon } : null;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Current weather, resilient to blocked location.
  *
- * Chain: precise browser geolocation (per-user, if the user allows it) →
- * approximate IP-based location (per-user, no permission prompt) → a default
- * city. Because the live site's users mostly don't grant the location prompt,
- * relying on geolocation alone left the hero blank — the IP fallback fixes that
- * while still using precise coordinates when they're offered. Refreshed every
- * 10 minutes.
+ * Chain: precise browser geolocation (per-user, if the user allows it; asked
+ * once) → the place saved from the last time it was allowed → approximate
+ * IP-based location (per-user, no permission prompt) → a default city. Because
+ * the live site's users mostly don't grant the location prompt, relying on
+ * geolocation alone left the hero blank — the IP fallback fixes that while still
+ * using precise coordinates when they're offered. Refreshed every 10 minutes.
  */
 export const useWeather = (): State => {
   const [state, setState] = useState<State>({
@@ -84,18 +134,23 @@ export const useWeather = (): State => {
     };
 
     // Precise location — resolves null on deny/timeout/no-support (never throws).
-    const geolocate = () =>
-      new Promise<{ lat: number; lon: number } | null>((resolve) => {
-        if (!navigator.geolocation) return resolve(null);
+    const geolocate = async () => {
+      if (!navigator.geolocation || !(await mayLocate())) return null;
+      return new Promise<Place | null>((resolve) => {
         navigator.geolocation.getCurrentPosition(
-          (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+          (p) => {
+            const place = { lat: p.coords.latitude, lon: p.coords.longitude };
+            write(PLACE_KEY, JSON.stringify({ lat: +place.lat.toFixed(2), lon: +place.lon.toFixed(2) }));
+            resolve(place);
+          },
           () => resolve(null),
           { timeout: 7000, maximumAge: 10 * 60 * 1000 }
         );
       });
+    };
 
     // Approximate location from IP — no permission needed. Two providers.
-    const ipLocate = async (): Promise<{ lat: number; lon: number } | null> => {
+    const ipLocate = async (): Promise<Place | null> => {
       try {
         const { data } = await axios.get("https://ipwho.is/", { timeout: 7000 });
         if (data?.success && data.latitude && data.longitude)
@@ -117,7 +172,7 @@ export const useWeather = (): State => {
 
     const run = async () => {
       try {
-        const geo = await geolocate();
+        const geo = (await geolocate()) || savedPlace();
         if (geo) return await byCoords(geo.lat, geo.lon);
         const ip = await ipLocate();
         if (ip) return await byCoords(ip.lat, ip.lon);
